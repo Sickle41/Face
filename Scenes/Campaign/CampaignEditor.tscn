@@ -1,0 +1,101 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scenes/Campaign/CampaignEditor.cs" id="1"]
+[ext_resource type="PackedScene" path="res://Scenes/Campaign/CampaignMissionEditor.tscn" id="2"]
+
+[node name="CampaignEditor" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="VBoxContainer" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 16.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = -16.0
+
+[node name="TitleLabel" type="Label" parent="VBoxContainer"]
+layout_mode = 2
+text = "New campaign"
+
+[node name="NameRow" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="NameLabel" type="Label" parent="VBoxContainer/NameRow"]
+layout_mode = 2
+custom_minimum_size = Vector2(100, 0)
+text = "Name:"
+
+[node name="NameInput" type="LineEdit" parent="VBoxContainer/NameRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="DescriptionRow" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="DescriptionLabel" type="Label" parent="VBoxContainer/DescriptionRow"]
+layout_mode = 2
+custom_minimum_size = Vector2(100, 0)
+text = "Description:"
+
+[node name="DescriptionInput" type="LineEdit" parent="VBoxContainer/DescriptionRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="ButtonRow" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="SaveButton" type="Button" parent="VBoxContainer/ButtonRow"]
+layout_mode = 2
+text = "Save"
+
+[node name="DeleteButton" type="Button" parent="VBoxContainer/ButtonRow"]
+layout_mode = 2
+text = "Delete"
+
+[node name="BackButton" type="Button" parent="VBoxContainer/ButtonRow"]
+layout_mode = 2
+text = "< Back"
+
+[node name="StatusLabel" type="Label" parent="VBoxContainer"]
+layout_mode = 2
+text = ""
+
+[node name="MissionsSection" type="VBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="MissionsLabel" type="Label" parent="VBoxContainer/MissionsSection"]
+layout_mode = 2
+text = "Missions:"
+
+[node name="MissionsList" type="ItemList" parent="VBoxContainer/MissionsSection"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="MissionButtonRow" type="HBoxContainer" parent="VBoxContainer/MissionsSection"]
+layout_mode = 2
+
+[node name="AddMissionButton" type="Button" parent="VBoxContainer/MissionsSection/MissionButtonRow"]
+layout_mode = 2
+text = "Add Mission"
+
+[node name="RemoveMissionButton" type="Button" parent="VBoxContainer/MissionsSection/MissionButtonRow"]
+layout_mode = 2
+text = "Remove Mission"
+
+[node name="MissionsStatusLabel" type="Label" parent="VBoxContainer/MissionsSection"]
+layout_mode = 2
+text = ""
+
+[node name="MissionEditorPopup" parent="." instance=ExtResource("2")]
