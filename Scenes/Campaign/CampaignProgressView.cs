@@ -23,6 +23,7 @@ public partial class CampaignProgressView : Control
     private Button _createSessionButton = null!;
     private Button _recordWinButton = null!;
     private Button _recordLossButton = null!;
+    private Button _viewHistoryButton = null!;
     private Label _missionStatusLabel = null!;
 
     private ApiSettings _apiSettings = null!;
@@ -52,6 +53,7 @@ public partial class CampaignProgressView : Control
         _createSessionButton = GetNode<Button>("VBoxContainer/MissionSection/CreateSessionButton");
         _recordWinButton = GetNode<Button>("VBoxContainer/MissionSection/RecordWinButton");
         _recordLossButton = GetNode<Button>("VBoxContainer/MissionSection/RecordLossButton");
+        _viewHistoryButton = GetNode<Button>("VBoxContainer/MissionSection/ViewHistoryButton");
         _missionStatusLabel = GetNode<Label>("VBoxContainer/MissionSection/MissionStatusLabel");
 
         _apiSettings = GetNode<ApiSettings>("/root/ApiSettings");
@@ -63,6 +65,7 @@ public partial class CampaignProgressView : Control
         _createSessionButton.Pressed += () => _ = CreateSessionForMission();
         _recordWinButton.Pressed += () => _ = RecordOutcome(won: true);
         _recordLossButton.Pressed += () => _ = RecordOutcome(won: false);
+        _viewHistoryButton.Pressed += OnViewHistoryPressed;
 
         _missionSection.Visible = false;
 
@@ -150,6 +153,7 @@ public partial class CampaignProgressView : Control
         }
 
         _missionSection.Visible = true;
+        _viewHistoryButton.Visible = true;
         var mission = _missions.FirstOrDefault(m => m.SequenceOrder == _selectedProgress.CurrentSequenceOrder);
 
         if (mission is null)
@@ -174,6 +178,17 @@ public partial class CampaignProgressView : Control
         }
 
         _missionStatusLabel.Text = string.Empty;
+    }
+
+    private void OnViewHistoryPressed()
+    {
+        if (_selectedProgress is null)
+        {
+            return;
+        }
+
+        _catalogState.SelectedCampaignProgressId = _selectedProgress.Id;
+        GetTree().ChangeSceneToFile("res://Scenes/Campaign/CampaignHistoryView.tscn");
     }
 
     private async Task StartProgress()
