@@ -11,4 +11,5 @@ public partial class CatalogState : Node
     public Guid? SelectedArmyId { get; set; }
     public Guid? SelectedSessionId { get; set; }
     public Guid? SelectedCampaignId { get; set; }
+    public Guid? LastCampaignSessionId { get; set; }
 }

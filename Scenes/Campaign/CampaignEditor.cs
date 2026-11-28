@@ -15,6 +15,7 @@ public partial class CampaignEditor : Control
     private LineEdit _descriptionInput = null!;
     private Button _saveButton = null!;
     private Button _deleteButton = null!;
+    private Button _trackProgressButton = null!;
     private Button _backButton = null!;
     private Label _statusLabel = null!;
 
@@ -39,6 +40,7 @@ public partial class CampaignEditor : Control
         _descriptionInput = GetNode<LineEdit>("VBoxContainer/DescriptionRow/DescriptionInput");
         _saveButton = GetNode<Button>("VBoxContainer/ButtonRow/SaveButton");
         _deleteButton = GetNode<Button>("VBoxContainer/ButtonRow/DeleteButton");
+        _trackProgressButton = GetNode<Button>("VBoxContainer/ButtonRow/TrackProgressButton");
         _backButton = GetNode<Button>("VBoxContainer/ButtonRow/BackButton");
         _statusLabel = GetNode<Label>("VBoxContainer/StatusLabel");
 
@@ -54,6 +56,8 @@ public partial class CampaignEditor : Control
 
         _saveButton.Pressed += () => _ = Save();
         _deleteButton.Pressed += () => _ = Delete();
+        _trackProgressButton.Pressed += () =>
+            GetTree().ChangeSceneToFile("res://Scenes/Campaign/CampaignProgressView.tscn");
         _backButton.Pressed += () => GetTree().ChangeSceneToFile("res://Scenes/Campaign/CampaignList.tscn");
         _addMissionButton.Pressed += OnAddMissionPressed;
         _removeMissionButton.Pressed += () => _ = RemoveSelectedMission();
@@ -77,6 +81,7 @@ public partial class CampaignEditor : Control
                 _descriptionInput.Text = _campaign.Description;
 
                 _deleteButton.Visible = true;
+                _trackProgressButton.Visible = true;
                 _missionsSection.Visible = true;
                 await LoadMissions();
             }
@@ -84,6 +89,7 @@ public partial class CampaignEditor : Control
             {
                 _titleLabel.Text = "New campaign";
                 _deleteButton.Visible = false;
+                _trackProgressButton.Visible = false;
                 _missionsSection.Visible = false;
             }
 
@@ -214,6 +220,7 @@ public partial class CampaignEditor : Control
                 _catalogState.SelectedCampaignId = created.Id;
                 _titleLabel.Text = $"Editing: {created.Name}";
                 _deleteButton.Visible = true;
+                _trackProgressButton.Visible = true;
                 _missionsSection.Visible = true;
                 _statusLabel.Text = "Created.";
                 await LoadMissions();

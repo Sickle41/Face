@@ -63,6 +63,10 @@ text = "Save"
 layout_mode = 2
 text = "Delete"
 
+[node name="TrackProgressButton" type="Button" parent="VBoxContainer/ButtonRow"]
+layout_mode = 2
+text = "Track Progress"
+
 [node name="BackButton" type="Button" parent="VBoxContainer/ButtonRow"]
 layout_mode = 2
 text = "< Back"
