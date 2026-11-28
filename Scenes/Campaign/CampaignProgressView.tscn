@@ -81,6 +81,10 @@ text = "Record Win"
 layout_mode = 2
 text = "Record Loss"
 
+[node name="ViewHistoryButton" type="Button" parent="VBoxContainer/MissionSection"]
+layout_mode = 2
+text = "View History"
+
 [node name="MissionStatusLabel" type="Label" parent="VBoxContainer/MissionSection"]
 layout_mode = 2
 text = ""
