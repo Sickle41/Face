@@ -25,8 +25,10 @@ public partial class SessionDetail : Control
     private ItemList _participantsList = null!;
     private OptionButton _armyOption = null!;
     private SpinBox _turnOrderInput = null!;
+    private CheckBox _aiControlledCheck = null!;
     private Button _addParticipantButton = null!;
     private Button _removeParticipantButton = null!;
+    private Button _toggleAiButton = null!;
     private Label _participantsStatusLabel = null!;
 
     private Button _backButton = null!;
@@ -59,8 +61,10 @@ public partial class SessionDetail : Control
         _participantsList = GetNode<ItemList>("VBoxContainer/DetailSection/ParticipantsList");
         _armyOption = GetNode<OptionButton>("VBoxContainer/DetailSection/AddParticipantRow/ArmyOption");
         _turnOrderInput = GetNode<SpinBox>("VBoxContainer/DetailSection/AddParticipantRow/TurnOrderInput");
+        _aiControlledCheck = GetNode<CheckBox>("VBoxContainer/DetailSection/AddParticipantRow/AiControlledCheck");
         _addParticipantButton = GetNode<Button>("VBoxContainer/DetailSection/AddParticipantRow/AddParticipantButton");
         _removeParticipantButton = GetNode<Button>("VBoxContainer/DetailSection/RemoveParticipantButton");
+        _toggleAiButton = GetNode<Button>("VBoxContainer/DetailSection/ToggleAiButton");
         _participantsStatusLabel = GetNode<Label>("VBoxContainer/DetailSection/ParticipantsStatusLabel");
 
         _backButton = GetNode<Button>("VBoxContainer/BackButton");
@@ -75,6 +79,7 @@ public partial class SessionDetail : Control
         _resetActivationsButton.Pressed += () => _ = ResetActivations();
         _addParticipantButton.Pressed += () => _ = AddParticipant();
         _removeParticipantButton.Pressed += () => _ = RemoveSelectedParticipant();
+        _toggleAiButton.Pressed += () => _ = ToggleSelectedParticipantAiControl();
         _backButton.Pressed += () => GetTree().ChangeSceneToFile("res://Scenes/Session/SessionList.tscn");
 
         _ = Load();
@@ -178,8 +183,9 @@ public partial class SessionDetail : Control
             foreach (var participant in _participants)
             {
                 var armyName = _armyNames.TryGetValue(participant.ArmyId, out var name) ? name : "Unknown";
+                var aiSuffix = participant.IsAiControlled ? " (AI)" : "";
                 _participantsList.AddItem(
-                    $"{armyName} - turn {participant.TurnOrder} - {participant.VictoryPoints} VP");
+                    $"{armyName} - turn {participant.TurnOrder} - {participant.VictoryPoints} VP{aiSuffix}");
             }
 
             _participantsStatusLabel.Text = _participants.Count == 0 ? "No participants yet." : string.Empty;
@@ -267,6 +273,7 @@ public partial class SessionDetail : Control
 
         var armyId = _armies[_armyOption.Selected].Id;
         var turnOrder = (int)_turnOrderInput.Value;
+        var isAiControlled = _aiControlledCheck.ButtonPressed;
 
         _participantsStatusLabel.Text = "Adding...";
         try
@@ -275,7 +282,8 @@ public partial class SessionDetail : Control
                 $"/api/sessions/{_session.Id}/participants", new
                 {
                     armyId,
-                    turnOrder
+                    turnOrder,
+                    isAiControlled
                 });
             await LoadParticipants();
         }
@@ -297,6 +305,30 @@ public partial class SessionDetail : Control
         try
         {
             await _apiSettings.Client.DeleteAsync($"/api/participants/{participant.Id}");
+            await LoadParticipants();
+        }
+        catch (Exception ex)
+        {
+            _participantsStatusLabel.Text = $"Failed: {ex.Message}";
+        }
+    }
+
+    private async Task ToggleSelectedParticipantAiControl()
+    {
+        var selected = _participantsList.GetSelectedItems();
+        if (selected.Length == 0)
+        {
+            _participantsStatusLabel.Text = "Select a participant.";
+            return;
+        }
+
+        var participant = _participants[selected[0]];
+        try
+        {
+            await _apiSettings.Client.PatchAsync($"/api/participants/{participant.Id}/ai-control", new
+            {
+                isAiControlled = !participant.IsAiControlled
+            });
             await LoadParticipants();
         }
         catch (Exception ex)
