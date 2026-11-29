@@ -100,6 +100,10 @@ max_value = 10.0
 step = 1.0
 value = 1.0
 
+[node name="AiControlledCheck" type="CheckBox" parent="VBoxContainer/DetailSection/AddParticipantRow"]
+layout_mode = 2
+text = "AI"
+
 [node name="AddParticipantButton" type="Button" parent="VBoxContainer/DetailSection/AddParticipantRow"]
 layout_mode = 2
 text = "Add Participant"
@@ -107,6 +111,10 @@ text = "Add Participant"
 [node name="RemoveParticipantButton" type="Button" parent="VBoxContainer/DetailSection"]
 layout_mode = 2
 text = "Remove Selected"
+
+[node name="ToggleAiButton" type="Button" parent="VBoxContainer/DetailSection"]
+layout_mode = 2
+text = "Toggle AI Control"
 
 [node name="ParticipantsStatusLabel" type="Label" parent="VBoxContainer/DetailSection"]
 layout_mode = 2

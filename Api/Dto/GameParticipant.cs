@@ -9,4 +9,5 @@ public class GameParticipant
     public Guid ArmyId { get; set; }
     public int TurnOrder { get; set; }
     public int VictoryPoints { get; set; }
+    public bool IsAiControlled { get; set; }
 }
