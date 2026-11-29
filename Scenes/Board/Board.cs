@@ -338,6 +338,51 @@ public partial class Board : Node2D
         await RefreshModels();
     }
 
+    public GameParticipant? GetParticipantForModel(Guid modelId)
+    {
+        var model = _modelInstances.FirstOrDefault(m => m.Id == modelId);
+        if (model is null || !_entriesById.TryGetValue(model.ArmyEntryId, out var entry))
+        {
+            return null;
+        }
+
+        return _participants.FirstOrDefault(p => p.ArmyId == entry.ArmyId);
+    }
+
+    public IEnumerable<ModelInstance> GetModelsForParticipant(Guid participantId)
+    {
+        var participant = _participants.FirstOrDefault(p => p.Id == participantId);
+        if (participant is null)
+        {
+            return Enumerable.Empty<ModelInstance>();
+        }
+
+        return _modelInstances.Where(m =>
+            !m.IsDestroyed &&
+            _entriesById.TryGetValue(m.ArmyEntryId, out var entry) &&
+            entry.ArmyId == participant.ArmyId);
+    }
+
+    public IEnumerable<ModelInstance> GetEnemyModelsFor(Guid participantId)
+    {
+        var participant = _participants.FirstOrDefault(p => p.Id == participantId);
+        if (participant is null)
+        {
+            return Enumerable.Empty<ModelInstance>();
+        }
+
+        return _modelInstances.Where(m =>
+            !m.IsDestroyed &&
+            _entriesById.TryGetValue(m.ArmyEntryId, out var entry) &&
+            entry.ArmyId != participant.ArmyId);
+    }
+
+    public async Task MoveModelAsync(Guid modelId, double x, double y, double facing)
+    {
+        await _apiSettings.Client.PatchAsync($"/api/models/{modelId}/position", new { x, y, facing });
+        await RefreshModels();
+    }
+
     private void ApplyFeatures(List<TerrainFeature> terrain, List<DeploymentZone> zones)
     {
         foreach (var child in _features.GetChildren())
