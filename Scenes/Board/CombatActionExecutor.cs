@@ -75,7 +75,7 @@ public static class CombatActionExecutor
                 throw new ArgumentOutOfRangeException(nameof(kind));
         }
 
-        var distanceInches = RangeCheck.DistanceInInches(attackerModel, targetModel);
+        var distanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, targetModel, targetUnit);
         if (distanceInches > rangeInches)
         {
             return new AttackOutcome(
