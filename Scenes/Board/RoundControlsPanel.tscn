@@ -50,6 +50,19 @@ fit_to_longest_item = false
 clip_text = true
 text_overrun_behavior = 3
 
+[node name="AiTurnSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+layout_mode = 2
+visible = false
+
+[node name="NextAiActionButton" type="Button" parent="Panel/VBoxContainer/AiTurnSection"]
+layout_mode = 2
+text = "Next AI Action"
+
+[node name="AiTurnStatusLabel" type="Label" parent="Panel/VBoxContainer/AiTurnSection"]
+layout_mode = 2
+autowrap_mode = 3
+text = ""
+
 [node name="ParticipantsVpList" type="VBoxContainer" parent="Panel/VBoxContainer"]
 layout_mode = 2
 

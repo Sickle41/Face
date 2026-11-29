@@ -7,20 +7,18 @@ using WarmachineClient.Scenes.Board;
 
 namespace WarmachineClient.Rules;
 
-public enum AiDecisionKind
-{
-    AttackInPlace,
-    MoveThenAttack,
-    MoveOnly,
-    Pass
-}
-
+/// <summary>
+/// One model's full activation: an optional move (null = stay put) and, separately, an optional combat
+/// action against <see cref="TargetModelId"/> (<see cref="AttackKind"/> null = forfeit the combat
+/// action - either there's nothing to attack, or the move alone couldn't reach anything). Both halves
+/// are resolved together for a single "Next AI Action" press, matching one full activation under the
+/// rules rather than splitting move and combat action across separate presses.
+/// </summary>
 public record AiDecision(
-    AiDecisionKind Kind,
+    Vector2? MoveToPosition,
     Guid? TargetModelId,
     CombatActionExecutor.CombatActionKind? AttackKind,
-    Spell? Spell,
-    Vector2? MoveToPosition);
+    Spell? Spell);
 
 /// <summary>
 /// Decides one model's activation for an AI-controlled participant: who to attack (favoring the
@@ -46,17 +44,26 @@ public static class AiTacticalPlanner
         var livingEnemies = enemies.Where(e => !e.Model.IsDestroyed).ToList();
         if (livingEnemies.Count == 0)
         {
-            return new AiDecision(AiDecisionKind.Pass, null, null, null, null);
+            return new AiDecision(null, null, null, null);
         }
 
         var terrainList = terrain.ToList();
         var attackerPos = new Vector2((float)attackerModel.X, (float)attackerModel.Y);
+        var attackerRadiusMm = (float)Units.BaseRadiusMm(attackerUnit.BaseSize);
+        var moveRangeMm = (float)Units.ToMm(attackerUnit.Speed);
         var options = BuildAttackOptions(attackerUnit, attackerSpells);
 
+        // An enemy engageable this activation (in range right now, or reachable by moving no further
+        // than this model's full movement) always wins over a higher-value target that can't actually
+        // be hit this turn - closing on a "juicier" but unreachable target wastes the whole activation.
         AttackOption? bestReachableOption = null;
         (ModelInstance Model, UnitDefinition Unit)? bestReachableTarget = null;
         var bestReachableScore = double.NegativeInfinity;
+        var bestReachableTravelMm = 0f;
+        var bestReachableDestination = attackerPos;
 
+        // Fallback when nothing is engageable this activation: close distance toward the best-value
+        // target for a future turn.
         (ModelInstance Model, UnitDefinition Unit)? bestOverallTarget = null;
         AttackOption? bestOverallOption = null;
         var bestOverallScore = double.NegativeInfinity;
@@ -65,7 +72,9 @@ public static class AiTacticalPlanner
         foreach (var enemy in livingEnemies)
         {
             var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
-            var distance = RangeCheck.DistanceInInches(attackerModel, enemy.Model);
+            var centerDistanceMm = (enemyPos - attackerPos).Length();
+            var targetRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
+            var edgeDistanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, enemy.Model, enemy.Unit);
             var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
 
             foreach (var option in options)
@@ -75,57 +84,77 @@ public static class AiTacticalPlanner
                 var killScore = expectedDamage / effectiveHp;
 
                 if (killScore > bestOverallScore ||
-                    (Math.Abs(killScore - bestOverallScore) < 0.0001 && distance < bestOverallDistance))
+                    (Math.Abs(killScore - bestOverallScore) < 0.0001 && edgeDistanceInches < bestOverallDistance))
                 {
                     bestOverallScore = killScore;
                     bestOverallTarget = enemy;
                     bestOverallOption = option;
-                    bestOverallDistance = distance;
+                    bestOverallDistance = edgeDistanceInches;
                 }
 
-                var reachable = distance <= option.RangeInches &&
-                                 LineOfSight.HasClearLineOfSight(attackerPos, enemyPos, terrainList);
+                var desiredCenterDistanceMm = (float)Units.ToMm(option.RangeInches) + attackerRadiusMm + targetRadiusMm;
+                var travelNeededMm = Math.Max(0, centerDistanceMm - desiredCenterDistanceMm);
 
-                if (reachable && killScore > bestReachableScore)
+                if (travelNeededMm > moveRangeMm)
+                {
+                    continue;
+                }
+
+                var directionToEnemy = centerDistanceMm > 0.0001f ? (enemyPos - attackerPos) / centerDistanceMm : Vector2.Zero;
+                var projectedPosition = attackerPos + directionToEnemy * travelNeededMm;
+
+                if (!LineOfSight.HasClearLineOfSight(projectedPosition, enemyPos, terrainList))
+                {
+                    continue;
+                }
+
+                if (killScore > bestReachableScore)
                 {
                     bestReachableScore = killScore;
                     bestReachableOption = option;
                     bestReachableTarget = enemy;
+                    bestReachableTravelMm = travelNeededMm;
+                    bestReachableDestination = projectedPosition;
                 }
             }
         }
 
         if (bestReachableTarget is not null && bestReachableOption is not null)
         {
+            // Already in range: attack without moving. Otherwise move exactly far enough to engage -
+            // once an attack this activation is guaranteed, there's no reason to hold back any of the
+            // required approach for safety, unlike the "just closing distance" fallback below.
+            var moveToPosition = bestReachableTravelMm > 0 ? bestReachableDestination : (Vector2?)null;
+
             return new AiDecision(
-                AiDecisionKind.AttackInPlace,
+                moveToPosition,
                 bestReachableTarget.Value.Model.Id,
                 bestReachableOption.Value.Kind,
-                bestReachableOption.Value.Spell,
-                null);
+                bestReachableOption.Value.Spell);
         }
 
         var target = bestOverallTarget!.Value;
         var chosenOption = bestOverallOption!.Value;
         var targetPos = new Vector2((float)target.Model.X, (float)target.Model.Y);
+        var targetRadiusMmForFallback = (float)Units.BaseRadiusMm(target.Unit.BaseSize);
 
         var direction = targetPos - attackerPos;
         var fullDistanceMm = direction.Length();
-        var rangeMm = (float)Units.ToMm(chosenOption.RangeInches);
-        var moveRangeMm = (float)Units.ToMm(attackerUnit.Speed);
-        var travelDistanceMm = Math.Min(moveRangeMm, Math.Max(0, fullDistanceMm - rangeMm));
+        var desiredFallbackCenterDistanceMm = (float)Units.ToMm(chosenOption.RangeInches) + attackerRadiusMm + targetRadiusMmForFallback;
+        var travelDistanceMm = Math.Min(moveRangeMm, Math.Max(0, fullDistanceMm - desiredFallbackCenterDistanceMm));
         var directionNormalized = direction.Normalized();
 
         var destination = PickLeastThreatenedDestination(
-            attackerPos, directionNormalized, travelDistanceMm, livingEnemies, target.Model.Id);
+            attackerPos, attackerRadiusMm, directionNormalized, travelDistanceMm, livingEnemies, target.Model.Id);
 
-        var finalDistanceInches = Units.ToInches((targetPos - destination).Length());
-        var canAttackAfterMove = finalDistanceInches <= chosenOption.RangeInches &&
+        var finalCenterDistanceMm = (targetPos - destination).Length();
+        var finalEdgeDistanceInches = Units.ToInches(Math.Max(0, finalCenterDistanceMm - attackerRadiusMm - targetRadiusMmForFallback));
+        var canAttackAfterMove = finalEdgeDistanceInches <= chosenOption.RangeInches &&
                                   LineOfSight.HasClearLineOfSight(destination, targetPos, terrainList);
 
         return canAttackAfterMove
-            ? new AiDecision(AiDecisionKind.MoveThenAttack, target.Model.Id, chosenOption.Kind, chosenOption.Spell, destination)
-            : new AiDecision(AiDecisionKind.MoveOnly, target.Model.Id, null, null, destination);
+            ? new AiDecision(destination, target.Model.Id, chosenOption.Kind, chosenOption.Spell)
+            : new AiDecision(destination, target.Model.Id, null, null);
     }
 
     private static List<AttackOption> BuildAttackOptions(UnitDefinition attackerUnit, IReadOnlyList<Spell> attackerSpells)
@@ -154,6 +183,7 @@ public static class AiTacticalPlanner
 
     private static Vector2 PickLeastThreatenedDestination(
         Vector2 attackerPos,
+        float attackerRadiusMm,
         Vector2 directionNormalized,
         float travelDistanceMm,
         List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies,
@@ -166,7 +196,7 @@ public static class AiTacticalPlanner
         foreach (var fraction in fractions)
         {
             var candidate = attackerPos + directionNormalized * (travelDistanceMm * fraction);
-            var threatCount = CountThreats(candidate, livingEnemies, excludeTargetId);
+            var threatCount = CountThreats(candidate, attackerRadiusMm, livingEnemies, excludeTargetId);
 
             if (threatCount < bestThreatCount)
             {
@@ -184,7 +214,7 @@ public static class AiTacticalPlanner
     }
 
     private static int CountThreats(
-        Vector2 position, List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies, Guid excludeModelId)
+        Vector2 position, float attackerRadiusMm, List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies, Guid excludeModelId)
     {
         var count = 0;
         foreach (var enemy in livingEnemies)
@@ -196,9 +226,11 @@ public static class AiTacticalPlanner
 
             var threatRangeInches = Math.Max(enemy.Unit.RangedWeaponRange, enemy.Unit.MeleeWeaponRange + enemy.Unit.Speed);
             var threatRangeMm = Units.ToMm(threatRangeInches);
+            var enemyRadiusMm = Units.BaseRadiusMm(enemy.Unit.BaseSize);
             var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
 
-            if ((position - enemyPos).Length() <= threatRangeMm)
+            var edgeDistanceMm = Math.Max(0, (position - enemyPos).Length() - attackerRadiusMm - enemyRadiusMm);
+            if (edgeDistanceMm <= threatRangeMm)
             {
                 count++;
             }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Godot;
 using WarmachineClient.Api;
@@ -13,12 +14,16 @@ public partial class RoundControlsPanel : CanvasLayer
     private Label _statusRoundLabel = null!;
     private Button _advanceRoundButton = null!;
     private OptionButton _activeParticipantOption = null!;
+    private Control _aiTurnSection = null!;
+    private Button _nextAiActionButton = null!;
+    private Label _aiTurnStatusLabel = null!;
     private VBoxContainer _participantsVpList = null!;
     private Button _summaryButton = null!;
     private Label _statusLabel = null!;
 
     private Board _board = null!;
     private ApiSettings _apiSettings = null!;
+    private AiTurnController _aiTurnController = null!;
     private readonly List<Dto.GameParticipant> _participantOptionsOrder = new();
 
     public override void _Ready()
@@ -27,15 +32,20 @@ public partial class RoundControlsPanel : CanvasLayer
         _advanceRoundButton = GetNode<Button>("Panel/VBoxContainer/AdvanceRoundButton");
         _activeParticipantOption = GetNode<OptionButton>(
             "Panel/VBoxContainer/ActiveParticipantRow/ActiveParticipantOption");
+        _aiTurnSection = GetNode<Control>("Panel/VBoxContainer/AiTurnSection");
+        _nextAiActionButton = GetNode<Button>("Panel/VBoxContainer/AiTurnSection/NextAiActionButton");
+        _aiTurnStatusLabel = GetNode<Label>("Panel/VBoxContainer/AiTurnSection/AiTurnStatusLabel");
         _participantsVpList = GetNode<VBoxContainer>("Panel/VBoxContainer/ParticipantsVpList");
         _summaryButton = GetNode<Button>("Panel/VBoxContainer/SummaryButton");
         _statusLabel = GetNode<Label>("Panel/VBoxContainer/StatusLabel");
 
         _apiSettings = GetNode<ApiSettings>("/root/ApiSettings");
         _board = GetParent<Board>();
+        _aiTurnController = new AiTurnController(_board, _apiSettings.Client);
 
         _advanceRoundButton.Pressed += () => _ = AdvanceRound();
         _activeParticipantOption.ItemSelected += index => _ = SetActiveParticipant((int)index);
+        _nextAiActionButton.Pressed += () => _ = RunNextAiAction();
         _summaryButton.Pressed += () => GetTree().ChangeSceneToFile("res://Scenes/Session/SessionSummaryView.tscn");
 
         _board.Connect(Board.SignalName.BoardStateChanged, Callable.From(Refresh));
@@ -63,6 +73,13 @@ public partial class RoundControlsPanel : CanvasLayer
             {
                 _activeParticipantOption.Selected = _participantOptionsOrder.Count - 1;
             }
+        }
+
+        var activeParticipant = _board.Participants.FirstOrDefault(p => p.Id == session.ActiveParticipantId);
+        _aiTurnSection.Visible = activeParticipant?.IsAiControlled ?? false;
+        if (!_aiTurnSection.Visible)
+        {
+            _aiTurnStatusLabel.Text = string.Empty;
         }
 
         foreach (var child in _participantsVpList.GetChildren())
@@ -149,6 +166,28 @@ public partial class RoundControlsPanel : CanvasLayer
         catch (Exception ex)
         {
             _statusLabel.Text = $"Failed: {ex.Message}";
+        }
+    }
+
+    private async Task RunNextAiAction()
+    {
+        if (_board.Session?.ActiveParticipantId is not Guid activeParticipantId)
+        {
+            return;
+        }
+
+        _nextAiActionButton.Disabled = true;
+        try
+        {
+            _aiTurnStatusLabel.Text = await _aiTurnController.RunNextActionAsync(activeParticipantId);
+        }
+        catch (Exception ex)
+        {
+            _aiTurnStatusLabel.Text = $"Failed: {ex.Message}";
+        }
+        finally
+        {
+            _nextAiActionButton.Disabled = false;
         }
     }
 
