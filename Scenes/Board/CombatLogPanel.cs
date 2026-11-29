@@ -11,6 +11,7 @@ public partial class CombatLogPanel : CanvasLayer
 {
     private Button _toggleButton = null!;
     private Control _content = null!;
+    private ScrollContainer _entriesScroll = null!;
     private VBoxContainer _entriesList = null!;
     private OptionButton _eventTypeOption = null!;
     private OptionButton _actorOption = null!;
@@ -29,6 +30,7 @@ public partial class CombatLogPanel : CanvasLayer
     {
         _toggleButton = GetNode<Button>("Panel/VBoxContainer/ToggleButton");
         _content = GetNode<Control>("Panel/VBoxContainer/Content");
+        _entriesScroll = GetNode<ScrollContainer>("Panel/VBoxContainer/Content/EntriesScroll");
         _entriesList = GetNode<VBoxContainer>("Panel/VBoxContainer/Content/EntriesScroll/EntriesList");
         _eventTypeOption = GetNode<OptionButton>("Panel/VBoxContainer/Content/EventTypeOption");
         _actorOption = GetNode<OptionButton>("Panel/VBoxContainer/Content/ActorRow/ActorOption");
@@ -45,6 +47,10 @@ public partial class CombatLogPanel : CanvasLayer
         {
             _content.Visible = !_content.Visible;
             _toggleButton.Text = _content.Visible ? "Combat Log ▾" : "Combat Log ▸";
+            if (_content.Visible)
+            {
+                ScrollToMostRecent();
+            }
         };
 
         _eventTypeOption.Clear();
@@ -116,6 +122,21 @@ public partial class CombatLogPanel : CanvasLayer
         {
             _statusLabel.Text = $"Failed: {ex.Message}";
         }
+
+        if (_content.Visible)
+        {
+            ScrollToMostRecent();
+        }
+    }
+
+    private void ScrollToMostRecent()
+    {
+        CallDeferred(nameof(ApplyScrollToMostRecent));
+    }
+
+    private void ApplyScrollToMostRecent()
+    {
+        _entriesScroll.ScrollVertical = int.MaxValue;
     }
 
     private async Task AddEntry()

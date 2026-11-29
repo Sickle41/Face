@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Godot;
 using WarmachineClient.Autoload;
-using WarmachineClient.Rules;
 using Dto = WarmachineClient.Api.Dto;
 
 namespace WarmachineClient.Scenes.Board;
@@ -53,6 +51,9 @@ public partial class ActivationMenu : CanvasLayer
     private int _pendingDamageAmount;
     private bool _pendingInflictsKnockdown;
 
+    private bool _isDraggingPanel;
+    private Vector2 _dragGrabOffset;
+
     public override void _Ready()
     {
         _panelRoot = GetNode<Control>("Panel");
@@ -88,7 +89,30 @@ public partial class ActivationMenu : CanvasLayer
         _board.Connect(Board.SignalName.SelectionChanged, Callable.From(OnSelectionChanged));
         _board.Connect(Board.SignalName.BoardStateChanged, Callable.From(OnSelectionChanged));
 
+        _panelRoot.GuiInput += OnPanelGuiInput;
+
         RenderForSelection();
+    }
+
+    private void OnPanelGuiInput(InputEvent @event)
+    {
+        if (@event is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
+        {
+            _isDraggingPanel = mouseButton.Pressed;
+            if (_isDraggingPanel)
+            {
+                _dragGrabOffset = _panelRoot.GetGlobalMousePosition() - _panelRoot.Position;
+            }
+        }
+        else if (@event is InputEventMouseMotion && _isDraggingPanel)
+        {
+            var viewportSize = GetViewport().GetVisibleRect().Size;
+            var maxPosition = viewportSize - _panelRoot.Size;
+            var newPosition = _panelRoot.GetGlobalMousePosition() - _dragGrabOffset;
+            _panelRoot.Position = new Vector2(
+                Mathf.Clamp(newPosition.X, 0, Mathf.Max(0, maxPosition.X)),
+                Mathf.Clamp(newPosition.Y, 0, Mathf.Max(0, maxPosition.Y)));
+        }
     }
 
     private void OnSelectionChanged()
@@ -109,6 +133,13 @@ public partial class ActivationMenu : CanvasLayer
 
     private void RenderForSelection()
     {
+        if (_pendingTargetModel is not null && _board.GetModelDetails(_pendingTargetModel.Id) is null)
+        {
+            _pendingTargetModel = null;
+            _pendingTargetUnit = null;
+            _pendingInflictsKnockdown = false;
+        }
+
         if (_pendingTargetModel is not null)
         {
             _panelRoot.Visible = true;
@@ -232,110 +263,44 @@ public partial class ActivationMenu : CanvasLayer
         var (attackerModel, attackerUnit, _) = attackerDetails.Value;
         var (targetModel, targetUnit, _) = targetDetails.Value;
 
-        double rangeInches;
-        Dto.CombatLogEventType eventType;
-        string verb;
-
-        switch (_pendingActionType)
+        var kind = _pendingActionType switch
         {
-            case PendingActionType.Melee:
-                rangeInches = attackerUnit.MeleeWeaponRange;
-                eventType = Dto.CombatLogEventType.MeleeAttack;
-                verb = "melee attacks";
-                break;
-            case PendingActionType.Ranged:
-                rangeInches = attackerUnit.RangedWeaponRange;
-                eventType = Dto.CombatLogEventType.RangedAttack;
-                verb = "shoots";
-                break;
-            case PendingActionType.Spell:
-                rangeInches = _pendingSpell!.Range;
-                eventType = Dto.CombatLogEventType.SpellCast;
-                verb = $"casts {_pendingSpell.Name} on";
-                break;
-            default:
-                return;
-        }
-
-        var distanceInches = RangeCheck.DistanceInInches(attackerModel, targetModel);
-        if (distanceInches > rangeInches)
-        {
-            _statusLabel.Text = $"Out of range ({distanceInches:0.0}\" > {rangeInches}\"). Pick another target or Cancel.";
-            return;
-        }
-
-        var fromWorld = new Vector2((float)attackerModel.X, (float)attackerModel.Y);
-        var toWorld = new Vector2((float)targetModel.X, (float)targetModel.Y);
-        if (!LineOfSight.HasClearLineOfSight(fromWorld, toWorld, _board.Terrain))
-        {
-            _statusLabel.Text = "No line of sight to target. Pick another target or Cancel.";
-            return;
-        }
-
-        var attackerId = _actingModelId;
-
-        var result = _pendingActionType switch
-        {
-            PendingActionType.Melee => AttackResolver.ResolveMeleeAttack(attackerUnit, targetUnit),
-            PendingActionType.Ranged => AttackResolver.ResolveRangedAttack(attackerUnit, targetUnit),
-            PendingActionType.Spell => AttackResolver.ResolveSpellAttack(attackerUnit, _pendingSpell!, targetUnit),
+            PendingActionType.Melee => CombatActionExecutor.CombatActionKind.Melee,
+            PendingActionType.Ranged => CombatActionExecutor.CombatActionKind.Ranged,
+            PendingActionType.Spell => CombatActionExecutor.CombatActionKind.Spell,
             _ => throw new InvalidOperationException()
         };
 
-        var toHitStat = _pendingActionType switch
+        var attackerId = _actingModelId;
+
+        var outcome = await CombatActionExecutor.ResolveAttackAsync(
+            _apiSettings.Client, _board, attackerId, attackerModel, attackerUnit,
+            targetId, targetModel, targetUnit, kind, _pendingSpell);
+
+        if (!outcome.Resolved)
         {
-            PendingActionType.Melee => attackerUnit.MeleeAttack,
-            PendingActionType.Ranged => attackerUnit.RangedAttack,
-            PendingActionType.Spell => attackerUnit.ArcaneAttack,
-            _ => 0
-        };
-
-        var pow = _pendingActionType switch
-        {
-            PendingActionType.Melee => attackerUnit.MeleeWeaponPow,
-            PendingActionType.Ranged => attackerUnit.RangedWeaponPow,
-            PendingActionType.Spell => _pendingSpell!.Pow,
-            _ => 0
-        };
-
-        _awaitingTarget = false;
-        _awaitingTargetSection.Visible = false;
-
-        if (!result.Hit)
-        {
-            _resultLabel.Text =
-                $"To-hit: {result.ToHitRoll.Die1}+{result.ToHitRoll.Die2}={result.ToHitRoll.Total} " +
-                $"+ {toHitStat} vs DEF {targetUnit.Defense} -> Miss";
-
-            await LogAttack(attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType);
-            await MarkActivated(attackerId);
-            await _board.RefreshModels();
+            _statusLabel.Text = outcome.BlockedReason;
             return;
         }
 
-        _resultLabel.Text =
-            $"To-hit: {result.ToHitRoll.Total} vs DEF {targetUnit.Defense} -> Hit. " +
-            $"Damage: {result.DamageRoll!.Die1}+{result.DamageRoll.Die2}={result.DamageRoll.Total} " +
-            $"- ARM {targetUnit.Armor} = {result.DamageDealt}";
+        _awaitingTarget = false;
+        _awaitingTargetSection.Visible = false;
+        _resultLabel.Text = outcome.ResultSummary;
 
-        if (targetUnit.DamageColumns.Count > 0)
+        if (outcome.RequiresColumnRoll)
         {
-            _pendingTargetModel = targetModel;
-            _pendingTargetUnit = targetUnit;
-            _pendingDamageAmount = result.DamageDealt;
-            _pendingInflictsKnockdown = result.InflictsKnockdown;
+            _pendingTargetModel = outcome.PendingColumnModel;
+            _pendingTargetUnit = outcome.PendingColumnUnit;
+            _pendingDamageAmount = outcome.PendingColumnDamage;
+            _pendingInflictsKnockdown = outcome.PendingColumnKnockdown;
             _statusLabel.Text = "Hit a warjack/warbeast - roll for damage column.";
-
-            await LogAttack(attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType);
-            await MarkActivated(attackerId);
-            await _board.RefreshModels();
         }
-        else
+        else if (outcome.TargetDestroyed)
         {
-            await LogAttack(attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType);
-            await MarkActivated(attackerId);
-            await ApplyFlatDamage(targetModel, targetUnit, result.DamageDealt, result.InflictsKnockdown);
+            _statusLabel.Text = "Target destroyed.";
         }
+
+        RenderForSelection();
     }
 
     private async Task EndActivation()
@@ -348,24 +313,12 @@ public partial class ActivationMenu : CanvasLayer
 
         try
         {
-            await MarkActivated(selectedId.Value);
+            await CombatActionExecutor.MarkActivatedAsync(_apiSettings.Client, selectedId.Value);
             await _board.RefreshModels();
         }
         catch (Exception ex)
         {
             _statusLabel.Text = $"Failed: {ex.Message}";
-        }
-    }
-
-    private async Task MarkActivated(Guid modelId)
-    {
-        try
-        {
-            await _apiSettings.Client.PatchAsync($"/api/models/{modelId}/activation", new { hasActivated = true });
-        }
-        catch (Exception)
-        {
-            // The attack result already applied; activation can still be marked via End Activation.
         }
     }
 
@@ -379,225 +332,27 @@ public partial class ActivationMenu : CanvasLayer
         _rollColumnButton.Disabled = true;
         try
         {
-            var grid = _pendingTargetModel.DamageGrid;
-            var template = _pendingTargetUnit.DamageColumns;
+            var outcome = await CombatActionExecutor.RollDamageColumnAsync(
+                _apiSettings.Client, _board, _pendingTargetModel, _pendingTargetUnit,
+                _pendingDamageAmount, _pendingInflictsKnockdown);
 
-            var openIndexes = new List<int>();
-            for (var i = 0; i < template.Count; i++)
-            {
-                var filled = i < grid.Count ? grid[i].BoxesFilled : 0;
-                if (filled < template[i].TotalBoxes)
-                {
-                    openIndexes.Add(i);
-                }
-            }
-
-            if (openIndexes.Count == 0)
+            if (outcome.NoOpenColumns)
             {
                 _statusLabel.Text = "All systems already destroyed.";
                 return;
             }
 
-            var chosenIndex = openIndexes[Random.Shared.Next(openIndexes.Count)];
-
-            while (grid.Count < template.Count)
-            {
-                grid.Add(new Dto.DamageColumnState { Name = template[grid.Count].Name, BoxesFilled = 0 });
-            }
-
-            ApplyDamageWithRollover(grid, template, chosenIndex, _pendingDamageAmount);
-            var column = grid[chosenIndex];
-
-            var allDestroyed = grid.Zip(template, (g, t) => g.BoxesFilled >= t.TotalBoxes).All(x => x);
-
-            await _apiSettings.Client.PatchAsync($"/api/models/{_pendingTargetModel.Id}/damage-grid", grid);
-
-            if (allDestroyed || _pendingInflictsKnockdown)
-            {
-                var statusEffects = _pendingTargetModel.StatusEffects.ToList();
-                if (_pendingInflictsKnockdown && !statusEffects.Contains(Dto.StatusEffect.KnockedDown))
-                {
-                    statusEffects.Add(Dto.StatusEffect.KnockedDown);
-                }
-
-                await _apiSettings.Client.PatchAsync($"/api/models/{_pendingTargetModel.Id}/damage", new
-                {
-                    damageTaken = _pendingTargetModel.DamageTaken,
-                    isDestroyed = allDestroyed,
-                    statusEffects
-                });
-            }
-
-            _statusLabel.Text = $"Rolled column: {template[chosenIndex].Name} " +
-                                 $"({column.BoxesFilled}/{template[chosenIndex].TotalBoxes})" +
-                                 (allDestroyed ? " - DESTROYED" : string.Empty);
-
-            await LogColumnHit(_pendingTargetModel.Id, template[chosenIndex].Name, column, template[chosenIndex], allDestroyed);
+            _statusLabel.Text = $"Rolled column: {outcome.ColumnName} " +
+                                 $"({outcome.BoxesFilled}/{outcome.TotalBoxes})" +
+                                 (outcome.AllDestroyed ? " - DESTROYED" : string.Empty);
 
             _pendingTargetModel = null;
             _pendingTargetUnit = null;
             _pendingInflictsKnockdown = false;
-
-            await _board.RefreshModels();
         }
         finally
         {
             _rollColumnButton.Disabled = false;
-        }
-    }
-
-    private static void ApplyDamageWithRollover(
-        List<Dto.DamageColumnState> grid, List<Dto.DamageColumnTemplate> template, int startIndex, int damage)
-    {
-        var remaining = damage;
-        var index = startIndex;
-        var columnsVisited = 0;
-
-        while (remaining > 0 && columnsVisited < template.Count)
-        {
-            var column = grid[index];
-            var capacity = template[index].TotalBoxes - column.BoxesFilled;
-
-            if (capacity > 0)
-            {
-                var applied = Math.Min(capacity, remaining);
-                column.BoxesFilled += applied;
-                remaining -= applied;
-            }
-
-            index = (index + 1) % template.Count;
-            columnsVisited++;
-        }
-    }
-
-    private async Task ApplyFlatDamage(
-        Dto.ModelInstance targetModel, Dto.UnitDefinition targetUnit, int damage, bool inflictsKnockdown)
-    {
-        var newDamage = targetModel.DamageTaken + damage;
-        var destroyed = newDamage >= targetUnit.DamageCapacity;
-
-        var statusEffects = targetModel.StatusEffects.ToList();
-        if (inflictsKnockdown && !statusEffects.Contains(Dto.StatusEffect.KnockedDown))
-        {
-            statusEffects.Add(Dto.StatusEffect.KnockedDown);
-        }
-
-        await _apiSettings.Client.PatchAsync($"/api/models/{targetModel.Id}/damage", new
-        {
-            damageTaken = newDamage,
-            isDestroyed = destroyed,
-            statusEffects
-        });
-
-        if (destroyed)
-        {
-            _statusLabel.Text = "Target destroyed.";
-            await LogDestruction(targetModel.Id);
-        }
-
-        await _board.RefreshModels();
-    }
-
-    private async Task LogAttack(
-        Guid attackerId,
-        Guid targetId,
-        Dto.UnitDefinition targetUnit,
-        int toHitStat,
-        int pow,
-        AttackResult result,
-        string verb,
-        Dto.CombatLogEventType eventType)
-    {
-        if (_board.Session is null)
-        {
-            return;
-        }
-
-        var toHitTotal = result.ToHitRoll.Total + toHitStat;
-        var toHitText = $"rolled {result.ToHitRoll.Die1}+{result.ToHitRoll.Die2}={result.ToHitRoll.Total} " +
-                         $"+{toHitStat} = {toHitTotal} vs DEF {targetUnit.Defense}";
-
-        string description;
-        if (!result.Hit)
-        {
-            description = $"{_board.GetModelLabel(attackerId)} {verb} {_board.GetModelLabel(targetId)} " +
-                           $"({toHitText}) and misses.";
-        }
-        else
-        {
-            var damageText = $"rolled {result.DamageRoll!.Die1}+{result.DamageRoll.Die2}={result.DamageRoll.Total} " +
-                              $"+{pow} -ARM {targetUnit.Armor} = {result.DamageDealt}";
-            description = $"{_board.GetModelLabel(attackerId)} {verb} {_board.GetModelLabel(targetId)} " +
-                           $"({toHitText}; {damageText}) for {result.DamageDealt} damage.";
-        }
-
-        try
-        {
-            await _apiSettings.Client.PostAsync<Dto.CombatLogEntry>($"/api/sessions/{_board.Session.Id}/log", new
-            {
-                round = _board.Session.CurrentRound,
-                eventType,
-                actorModelInstanceId = attackerId,
-                targetModelInstanceId = targetId,
-                description
-            });
-        }
-        catch (Exception)
-        {
-            // A logging failure shouldn't hide the attack result that already rendered above.
-        }
-    }
-
-    private async Task LogColumnHit(
-        Guid targetId, string columnName, Dto.DamageColumnState column, Dto.DamageColumnTemplate template, bool destroyed)
-    {
-        if (_board.Session is null)
-        {
-            return;
-        }
-
-        var description = $"{_board.GetModelLabel(targetId)}'s {columnName} takes damage " +
-                           $"({column.BoxesFilled}/{template.TotalBoxes})." +
-                           (destroyed ? $" {_board.GetModelLabel(targetId)} is destroyed." : string.Empty);
-
-        try
-        {
-            await _apiSettings.Client.PostAsync<Dto.CombatLogEntry>($"/api/sessions/{_board.Session.Id}/log", new
-            {
-                round = _board.Session.CurrentRound,
-                eventType = destroyed ? Dto.CombatLogEventType.Destroyed : Dto.CombatLogEventType.Damage,
-                actorModelInstanceId = (Guid?)null,
-                targetModelInstanceId = targetId,
-                description
-            });
-        }
-        catch (Exception)
-        {
-            // A logging failure shouldn't hide the result already shown in the panel.
-        }
-    }
-
-    private async Task LogDestruction(Guid targetId)
-    {
-        if (_board.Session is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await _apiSettings.Client.PostAsync<Dto.CombatLogEntry>($"/api/sessions/{_board.Session.Id}/log", new
-            {
-                round = _board.Session.CurrentRound,
-                eventType = Dto.CombatLogEventType.Destroyed,
-                actorModelInstanceId = (Guid?)null,
-                targetModelInstanceId = targetId,
-                description = $"{_board.GetModelLabel(targetId)} is destroyed."
-            });
-        }
-        catch (Exception)
-        {
-            // A logging failure shouldn't hide the result already shown in the panel.
         }
     }
 }

@@ -106,6 +106,7 @@ public partial class RoundControlsPanel : CanvasLayer
             await _apiSettings.Client.PostAsync($"/api/sessions/{session.Id}/reset-activations");
 
             await _board.RefreshSession();
+            await _board.RefreshModels();
             _statusLabel.Text = "Round advanced.";
         }
         catch (ApiException ex) when (ex.Status == 409)
