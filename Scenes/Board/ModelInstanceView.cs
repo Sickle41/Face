@@ -1,8 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using Godot;
 using WarmachineClient.Autoload;
+using WarmachineClient.Rules;
 using WarmachineClient.Api.Dto;
 
 namespace WarmachineClient.Scenes.Board;
@@ -11,15 +11,6 @@ public partial class ModelInstanceView : Node2D
 {
     [Signal]
     public delegate void SelectedEventHandler(ModelInstanceView view);
-
-    private static readonly Dictionary<BaseSize, float> RadiusByBaseSize = new()
-    {
-        [BaseSize.Small] = 15f,
-        [BaseSize.Medium] = 20f,
-        [BaseSize.Large] = 25f,
-        [BaseSize.ExtraLarge] = 45f,
-        [BaseSize.Huge] = 60f
-    };
 
     private Label _label = null!;
     private Area2D _hoverArea = null!;
@@ -48,7 +39,7 @@ public partial class ModelInstanceView : Node2D
     {
         _model = model;
         _color = color;
-        _radius = RadiusByBaseSize.TryGetValue(unit.BaseSize, out var radius) ? radius : 20f;
+        _radius = (float)Units.BaseRadiusMm(unit.BaseSize);
 
         Position = new Vector2((float)model.X, (float)model.Y) * Board.PixelsPerUnit;
 

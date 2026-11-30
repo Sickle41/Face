@@ -383,6 +383,23 @@ public partial class Board : Node2D
         await RefreshModels();
     }
 
+    public IEnumerable<(ModelInstance Model, UnitDefinition Unit)> GetOtherModelDetails(Guid excludeModelId)
+    {
+        foreach (var model in _modelInstances)
+        {
+            if (model.IsDestroyed || model.Id == excludeModelId)
+            {
+                continue;
+            }
+
+            if (_entriesById.TryGetValue(model.ArmyEntryId, out var entry) &&
+                _unitsById.TryGetValue(entry.UnitDefinitionId, out var unit))
+            {
+                yield return (model, unit);
+            }
+        }
+    }
+
     private void ApplyFeatures(List<TerrainFeature> terrain, List<DeploymentZone> zones)
     {
         foreach (var child in _features.GetChildren())

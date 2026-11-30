@@ -39,6 +39,7 @@ public static class AiTacticalPlanner
         UnitDefinition attackerUnit,
         IReadOnlyList<Spell> attackerSpells,
         IReadOnlyList<(ModelInstance Model, UnitDefinition Unit)> enemies,
+        IReadOnlyList<(ModelInstance Model, UnitDefinition Unit)> allOtherModels,
         IEnumerable<TerrainFeature> terrain)
     {
         var livingEnemies = enemies.Where(e => !e.Model.IsDestroyed).ToList();
@@ -52,6 +53,10 @@ public static class AiTacticalPlanner
         var attackerRadiusMm = (float)Units.BaseRadiusMm(attackerUnit.BaseSize);
         var moveRangeMm = (float)Units.ToMm(attackerUnit.Speed);
         var options = BuildAttackOptions(attackerUnit, attackerSpells);
+
+        var livingOthers = allOtherModels
+            .Where(m => !m.Model.IsDestroyed && m.Model.Id != attackerModel.Id)
+            .ToList();
 
         // An enemy engageable this activation (in range right now, or reachable by moving no further
         // than this model's full movement) always wins over a higher-value target that can't actually
@@ -76,6 +81,7 @@ public static class AiTacticalPlanner
             var targetRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
             var edgeDistanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, enemy.Model, enemy.Unit);
             var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
+            var blockersForEnemy = BuildBlockers(livingOthers, enemy.Model.Id);
 
             foreach (var option in options)
             {
@@ -103,7 +109,7 @@ public static class AiTacticalPlanner
                 var directionToEnemy = centerDistanceMm > 0.0001f ? (enemyPos - attackerPos) / centerDistanceMm : Vector2.Zero;
                 var projectedPosition = attackerPos + directionToEnemy * travelNeededMm;
 
-                if (!LineOfSight.HasClearLineOfSight(projectedPosition, enemyPos, terrainList))
+                if (!LineOfSight.FindClearSightLine(projectedPosition, attackerRadiusMm, enemyPos, enemy.Unit.BaseSize, terrainList, blockersForEnemy).HasLineOfSight)
                 {
                     continue;
                 }
@@ -149,12 +155,25 @@ public static class AiTacticalPlanner
 
         var finalCenterDistanceMm = (targetPos - destination).Length();
         var finalEdgeDistanceInches = Units.ToInches(Math.Max(0, finalCenterDistanceMm - attackerRadiusMm - targetRadiusMmForFallback));
+        var fallbackBlockers = BuildBlockers(livingOthers, target.Model.Id);
         var canAttackAfterMove = finalEdgeDistanceInches <= chosenOption.RangeInches &&
-                                  LineOfSight.HasClearLineOfSight(destination, targetPos, terrainList);
+                                  LineOfSight.FindClearSightLine(destination, attackerRadiusMm, targetPos, target.Unit.BaseSize, terrainList, fallbackBlockers).HasLineOfSight;
 
         return canAttackAfterMove
             ? new AiDecision(destination, target.Model.Id, chosenOption.Kind, chosenOption.Spell)
             : new AiDecision(destination, target.Model.Id, null, null);
+    }
+
+    private static List<LosBlocker> BuildBlockers(
+        List<(ModelInstance Model, UnitDefinition Unit)> others, Guid excludeTargetId)
+    {
+        return others
+            .Where(m => m.Model.Id != excludeTargetId)
+            .Select(m => new LosBlocker(
+                new Vector2((float)m.Model.X, (float)m.Model.Y),
+                (float)Units.BaseRadiusMm(m.Unit.BaseSize),
+                m.Unit.BaseSize))
+            .ToList();
     }
 
     private static List<AttackOption> BuildAttackOptions(UnitDefinition attackerUnit, IReadOnlyList<Spell> attackerSpells)

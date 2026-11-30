@@ -80,6 +80,25 @@ text = ""
 layout_mode = 2
 text = "Cancel"
 
+[node name="ConfirmTargetSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+layout_mode = 2
+
+[node name="ConfirmTargetLabel" type="Label" parent="Panel/VBoxContainer/ConfirmTargetSection"]
+layout_mode = 2
+autowrap_mode = 3
+text = ""
+
+[node name="ConfirmButtonRow" type="HBoxContainer" parent="Panel/VBoxContainer/ConfirmTargetSection"]
+layout_mode = 2
+
+[node name="ConfirmAttackButton" type="Button" parent="Panel/VBoxContainer/ConfirmTargetSection/ConfirmButtonRow"]
+layout_mode = 2
+text = "Confirm Attack"
+
+[node name="ConfirmCancelButton" type="Button" parent="Panel/VBoxContainer/ConfirmTargetSection/ConfirmButtonRow"]
+layout_mode = 2
+text = "Cancel"
+
 [node name="ResultLabel" type="Label" parent="Panel/VBoxContainer"]
 layout_mode = 2
 autowrap_mode = 3

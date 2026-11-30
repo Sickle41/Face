@@ -86,7 +86,15 @@ public static class CombatActionExecutor
 
         var fromWorld = new Vector2((float)attackerModel.X, (float)attackerModel.Y);
         var toWorld = new Vector2((float)targetModel.X, (float)targetModel.Y);
-        if (!LineOfSight.HasClearLineOfSight(fromWorld, toWorld, board.Terrain))
+        var attackerRadiusMm = (float)Units.BaseRadiusMm(attackerUnit.BaseSize);
+        var modelBlockers = board.GetOtherModelDetails(attackerId)
+            .Where(d => d.Model.Id != targetId)
+            .Select(d => new LosBlocker(
+                new Vector2((float)d.Model.X, (float)d.Model.Y),
+                (float)Units.BaseRadiusMm(d.Unit.BaseSize),
+                d.Unit.BaseSize));
+
+        if (!LineOfSight.FindClearSightLine(fromWorld, attackerRadiusMm, toWorld, targetUnit.BaseSize, board.Terrain, modelBlockers).HasLineOfSight)
         {
             return new AttackOutcome(
                 false,
