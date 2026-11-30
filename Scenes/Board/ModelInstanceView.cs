@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Godot;
 using WarmachineClient.Autoload;
@@ -16,10 +17,13 @@ public partial class ModelInstanceView : Node2D
     private Area2D _hoverArea = null!;
     private CircleShape2D _hoverCircle = null!;
     private ModelInstance? _model;
+    private Board? _board;
     private float _radius = 20f;
     private Color _color = Colors.White;
     private bool _selected;
     private bool _dragging;
+    private bool _dragIsBlocked;
+    private Vector2 _dragStartWorldPos;
 
     public Guid ModelId => _model?.Id ?? Guid.Empty;
 
@@ -35,9 +39,10 @@ public partial class ModelInstanceView : Node2D
         _hoverArea.InputEvent += OnHoverAreaInputEvent;
     }
 
-    public void SetModel(ModelInstance model, UnitDefinition unit, Color color, string designation)
+    public void SetModel(ModelInstance model, UnitDefinition unit, Color color, string designation, Board board)
     {
         _model = model;
+        _board = board;
         _color = color;
         _radius = (float)Units.BaseRadiusMm(unit.BaseSize);
 
@@ -65,6 +70,11 @@ public partial class ModelInstanceView : Node2D
 
         var pixelRadius = _radius * Board.PixelsPerUnit;
         var fillColor = _model.HasActivated ? _color.Lerp(Colors.Gray, 0.6f) : _color;
+        if (_dragIsBlocked)
+        {
+            fillColor = fillColor.Lerp(Colors.Red, 0.7f);
+        }
+
         DrawCircle(Vector2.Zero, pixelRadius, fillColor);
         DrawArc(Vector2.Zero, pixelRadius, 0, Mathf.Tau, 32, Colors.Black, 1.5f);
 
@@ -80,6 +90,7 @@ public partial class ModelInstanceView : Node2D
         {
             EmitSignal(SignalName.Selected, this);
             _dragging = true;
+            _dragStartWorldPos = new Vector2((float)_model!.X, (float)_model.Y);
         }
     }
 
@@ -94,12 +105,31 @@ public partial class ModelInstanceView : Node2D
         {
             case InputEventMouseMotion:
                 GlobalPosition = GetGlobalMousePosition();
+                _dragIsBlocked = !MovementValidator.IsMoveClear(
+                    _dragStartWorldPos, GlobalPosition / Board.PixelsPerUnit, _radius, GetObstructions());
                 QueueRedraw();
                 break;
             case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false }:
                 _dragging = false;
+                _dragIsBlocked = false;
                 _ = CommitPosition();
                 break;
+        }
+    }
+
+    private IEnumerable<MovementValidator.Obstruction> GetObstructions()
+    {
+        if (_board is null || _model is null)
+        {
+            yield break;
+        }
+
+        foreach (var (otherModel, otherUnit) in _board.GetOtherModelDetails(_model.Id))
+        {
+            yield return new MovementValidator.Obstruction(
+                new Vector2((float)otherModel.X, (float)otherModel.Y),
+                (float)Units.BaseRadiusMm(otherUnit.BaseSize),
+                otherModel.Id);
         }
     }
 
@@ -111,6 +141,15 @@ public partial class ModelInstanceView : Node2D
         }
 
         var worldPos = GlobalPosition / Board.PixelsPerUnit;
+
+        if (!MovementValidator.IsMoveClear(_dragStartWorldPos, worldPos, _radius, GetObstructions()))
+        {
+            GD.Print($"Rejected move for {_model.Id}: path blocked by another model's base.");
+            Position = new Vector2((float)_model.X, (float)_model.Y) * Board.PixelsPerUnit;
+            QueueRedraw();
+            return;
+        }
+
         var apiSettings = GetNode<ApiSettings>("/root/ApiSettings");
 
         try
