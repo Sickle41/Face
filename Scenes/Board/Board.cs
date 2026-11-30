@@ -218,7 +218,7 @@ public partial class Board : Node2D
             var color = _armyColors.TryGetValue(entry.ArmyId, out var armyColor) ? armyColor : Colors.Gray;
             var view = ModelInstanceScene.Instantiate<ModelInstanceView>();
             _models.AddChild(view);
-            view.SetModel(model, unit, color, GetModelDesignation(model.Id));
+            view.SetModel(model, unit, color, GetModelDesignation(model.Id), this);
             view.Connect(ModelInstanceView.SignalName.Selected, Callable.From<ModelInstanceView>(OnModelViewSelected));
         }
 
