@@ -82,6 +82,7 @@ public static class AiTacticalPlanner
             var edgeDistanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, enemy.Model, enemy.Unit);
             var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
             var blockersForEnemy = BuildBlockers(livingOthers, enemy.Model.Id);
+            var obstructionsForEnemy = BuildObstructions(livingOthers, enemy.Model.Id);
 
             foreach (var option in options)
             {
@@ -108,6 +109,11 @@ public static class AiTacticalPlanner
 
                 var directionToEnemy = centerDistanceMm > 0.0001f ? (enemyPos - attackerPos) / centerDistanceMm : Vector2.Zero;
                 var projectedPosition = attackerPos + directionToEnemy * travelNeededMm;
+
+                if (!MovementValidator.IsMoveClear(attackerPos, projectedPosition, attackerRadiusMm, obstructionsForEnemy))
+                {
+                    continue;
+                }
 
                 if (!LineOfSight.FindClearSightLine(projectedPosition, attackerRadiusMm, enemyPos, enemy.Unit.BaseSize, terrainList, blockersForEnemy).HasLineOfSight)
                 {
@@ -150,8 +156,10 @@ public static class AiTacticalPlanner
         var travelDistanceMm = Math.Min(moveRangeMm, Math.Max(0, fullDistanceMm - desiredFallbackCenterDistanceMm));
         var directionNormalized = direction.Normalized();
 
+        var fallbackObstructions = BuildObstructions(livingOthers, target.Model.Id);
         var destination = PickLeastThreatenedDestination(
-            attackerPos, attackerRadiusMm, directionNormalized, travelDistanceMm, livingEnemies, target.Model.Id);
+            attackerPos, attackerRadiusMm, directionNormalized, travelDistanceMm, livingEnemies, target.Model.Id,
+            fallbackObstructions);
 
         var finalCenterDistanceMm = (targetPos - destination).Length();
         var finalEdgeDistanceInches = Units.ToInches(Math.Max(0, finalCenterDistanceMm - attackerRadiusMm - targetRadiusMmForFallback));
@@ -173,6 +181,18 @@ public static class AiTacticalPlanner
                 new Vector2((float)m.Model.X, (float)m.Model.Y),
                 (float)Units.BaseRadiusMm(m.Unit.BaseSize),
                 m.Unit.BaseSize))
+            .ToList();
+    }
+
+    private static List<MovementValidator.Obstruction> BuildObstructions(
+        List<(ModelInstance Model, UnitDefinition Unit)> others, Guid excludeTargetId)
+    {
+        return others
+            .Where(m => m.Model.Id != excludeTargetId)
+            .Select(m => new MovementValidator.Obstruction(
+                new Vector2((float)m.Model.X, (float)m.Model.Y),
+                (float)Units.BaseRadiusMm(m.Unit.BaseSize),
+                m.Model.Id))
             .ToList();
     }
 
@@ -206,7 +226,8 @@ public static class AiTacticalPlanner
         Vector2 directionNormalized,
         float travelDistanceMm,
         List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies,
-        Guid excludeTargetId)
+        Guid excludeTargetId,
+        List<MovementValidator.Obstruction> obstructions)
     {
         var fractions = new[] { 1f, 0.75f, 0.5f, 0.25f, 0f };
         var bestDestination = attackerPos;
@@ -215,6 +236,12 @@ public static class AiTacticalPlanner
         foreach (var fraction in fractions)
         {
             var candidate = attackerPos + directionNormalized * (travelDistanceMm * fraction);
+
+            if (fraction > 0f && !MovementValidator.IsMoveClear(attackerPos, candidate, attackerRadiusMm, obstructions))
+            {
+                continue; // hard-blocked by another model's base
+            }
+
             var threatCount = CountThreats(candidate, attackerRadiusMm, livingEnemies, excludeTargetId);
 
             if (threatCount < bestThreatCount)
