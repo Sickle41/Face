@@ -4,6 +4,7 @@
 [ext_resource type="Script" path="res://Scenes/Board/BoardCamera.cs" id="2"]
 [ext_resource type="Script" path="res://Scenes/Board/BoardTestHarness.cs" id="3"]
 [ext_resource type="Script" path="res://Scenes/Board/MeasuringToolOverlay.cs" id="7"]
+[ext_resource type="Script" path="res://Scenes/Board/TargetingLineOverlay.cs" id="9"]
 [ext_resource type="PackedScene" path="res://Scenes/Board/ModelInfoPanel.tscn" id="4"]
 [ext_resource type="PackedScene" path="res://Scenes/Board/CombatLogPanel.tscn" id="5"]
 [ext_resource type="PackedScene" path="res://Scenes/Board/RoundControlsPanel.tscn" id="6"]
@@ -21,6 +22,9 @@ color = Color(0.56, 0.42, 0.24, 1)
 
 [node name="MeasuringTool" type="Node2D" parent="."]
 script = ExtResource("7")
+
+[node name="TargetingLine" type="Node2D" parent="."]
+script = ExtResource("9")
 
 [node name="Camera" type="Camera2D" parent="."]
 script = ExtResource("2")

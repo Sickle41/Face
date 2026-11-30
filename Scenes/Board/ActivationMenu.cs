@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Godot;
 using WarmachineClient.Autoload;
+using WarmachineClient.Rules;
 using Dto = WarmachineClient.Api.Dto;
 
 namespace WarmachineClient.Scenes.Board;
@@ -32,12 +34,18 @@ public partial class ActivationMenu : CanvasLayer
     private Label _awaitingTargetLabel = null!;
     private Button _cancelButton = null!;
 
+    private Control _confirmTargetSection = null!;
+    private Label _confirmTargetLabel = null!;
+    private Button _confirmAttackButton = null!;
+    private Button _confirmCancelButton = null!;
+
     private Label _resultLabel = null!;
     private Button _rollColumnButton = null!;
     private Label _statusLabel = null!;
 
     private Board _board = null!;
     private ApiSettings _apiSettings = null!;
+    private TargetingLineOverlay _targetingLine = null!;
 
     private List<Dto.Spell> _attackerSpells = new();
 
@@ -45,6 +53,8 @@ public partial class ActivationMenu : CanvasLayer
     private Guid _actingModelId;
     private PendingActionType _pendingActionType;
     private Dto.Spell? _pendingSpell;
+
+    private Guid? _pendingConfirmTargetId;
 
     private Dto.ModelInstance? _pendingTargetModel;
     private Dto.UnitDefinition? _pendingTargetUnit;
@@ -72,18 +82,26 @@ public partial class ActivationMenu : CanvasLayer
         _awaitingTargetLabel = GetNode<Label>("Panel/VBoxContainer/AwaitingTargetSection/AwaitingTargetLabel");
         _cancelButton = GetNode<Button>("Panel/VBoxContainer/AwaitingTargetSection/CancelButton");
 
+        _confirmTargetSection = GetNode<Control>("Panel/VBoxContainer/ConfirmTargetSection");
+        _confirmTargetLabel = GetNode<Label>("Panel/VBoxContainer/ConfirmTargetSection/ConfirmTargetLabel");
+        _confirmAttackButton = GetNode<Button>("Panel/VBoxContainer/ConfirmTargetSection/ConfirmButtonRow/ConfirmAttackButton");
+        _confirmCancelButton = GetNode<Button>("Panel/VBoxContainer/ConfirmTargetSection/ConfirmButtonRow/ConfirmCancelButton");
+
         _resultLabel = GetNode<Label>("Panel/VBoxContainer/ResultLabel");
         _rollColumnButton = GetNode<Button>("Panel/VBoxContainer/RollColumnButton");
         _statusLabel = GetNode<Label>("Panel/VBoxContainer/StatusLabel");
 
         _apiSettings = GetNode<ApiSettings>("/root/ApiSettings");
         _board = GetParent<Board>();
+        _targetingLine = _board.GetNode<TargetingLineOverlay>("TargetingLine");
 
         _meleeButton.Pressed += () => BeginTargeting(PendingActionType.Melee);
         _rangedButton.Pressed += () => BeginTargeting(PendingActionType.Ranged);
         _castSpellButton.Pressed += () => BeginTargeting(PendingActionType.Spell);
         _endActivationButton.Pressed += () => _ = EndActivation();
         _cancelButton.Pressed += CancelTargeting;
+        _confirmAttackButton.Pressed += () => _ = ConfirmAttack();
+        _confirmCancelButton.Pressed += CancelConfirmation;
         _rollColumnButton.Pressed += () => _ = RollDamageColumn();
 
         _board.Connect(Board.SignalName.SelectionChanged, Callable.From(OnSelectionChanged));
@@ -122,7 +140,7 @@ public partial class ActivationMenu : CanvasLayer
             var targetId = _board.SelectedModelInstanceId;
             if (targetId.HasValue)
             {
-                _ = ResolveTargetSelection(targetId.Value);
+                BeginTargetConfirmation(targetId.Value);
             }
 
             return;
@@ -133,6 +151,11 @@ public partial class ActivationMenu : CanvasLayer
 
     private void RenderForSelection()
     {
+        if (_pendingConfirmTargetId.HasValue)
+        {
+            return;
+        }
+
         if (_pendingTargetModel is not null && _board.GetModelDetails(_pendingTargetModel.Id) is null)
         {
             _pendingTargetModel = null;
@@ -145,6 +168,7 @@ public partial class ActivationMenu : CanvasLayer
             _panelRoot.Visible = true;
             _actionsSection.Visible = false;
             _awaitingTargetSection.Visible = false;
+            _confirmTargetSection.Visible = false;
             _alreadyActivatedLabel.Visible = false;
             _rollColumnButton.Visible = true;
             return;
@@ -154,6 +178,7 @@ public partial class ActivationMenu : CanvasLayer
         _resultLabel.Text = string.Empty;
         _statusLabel.Text = string.Empty;
         _awaitingTargetSection.Visible = false;
+        _confirmTargetSection.Visible = false;
 
         var selectedId = _board.SelectedModelInstanceId;
         if (!selectedId.HasValue)
@@ -230,6 +255,9 @@ public partial class ActivationMenu : CanvasLayer
         _pendingActionType = actionType;
         _pendingSpell = actionType == PendingActionType.Spell ? _attackerSpells[_spellOption.Selected] : null;
         _awaitingTarget = true;
+        _pendingConfirmTargetId = null;
+        _confirmTargetSection.Visible = false;
+        _targetingLine.Clear();
 
         _actionsSection.Visible = false;
         _awaitingTargetSection.Visible = true;
@@ -237,9 +265,104 @@ public partial class ActivationMenu : CanvasLayer
         _statusLabel.Text = string.Empty;
     }
 
+    private void BeginTargetConfirmation(Guid targetId)
+    {
+        if (targetId == _actingModelId)
+        {
+            _statusLabel.Text = "Pick a different model as the target.";
+            return;
+        }
+
+        var attackerDetails = _board.GetModelDetails(_actingModelId);
+        var targetDetails = _board.GetModelDetails(targetId);
+        if (attackerDetails is null || targetDetails is null)
+        {
+            _statusLabel.Text = "Could not resolve attacker/target.";
+            return;
+        }
+
+        var (attackerModel, attackerUnit, _) = attackerDetails.Value;
+        var (targetModel, targetUnit, _) = targetDetails.Value;
+
+        var rangeInches = _pendingActionType switch
+        {
+            PendingActionType.Melee => (double)attackerUnit.MeleeWeaponRange,
+            PendingActionType.Ranged => attackerUnit.RangedWeaponRange,
+            PendingActionType.Spell => _pendingSpell!.Range,
+            _ => 0
+        };
+
+        var distanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, targetModel, targetUnit);
+        if (distanceInches > rangeInches)
+        {
+            _statusLabel.Text = $"Out of range ({distanceInches:0.0}\" > {rangeInches}\"). Pick another target or Cancel.";
+            return;
+        }
+
+        var attackerCenter = new Vector2((float)attackerModel.X, (float)attackerModel.Y);
+        var targetCenter = new Vector2((float)targetModel.X, (float)targetModel.Y);
+        var attackerRadiusMm = (float)Units.BaseRadiusMm(attackerUnit.BaseSize);
+        var modelBlockers = _board.GetOtherModelDetails(_actingModelId)
+            .Where(d => d.Model.Id != targetId)
+            .Select(d => new LosBlocker(
+                new Vector2((float)d.Model.X, (float)d.Model.Y),
+                (float)Units.BaseRadiusMm(d.Unit.BaseSize),
+                d.Unit.BaseSize));
+        var losResult = LineOfSight.FindClearSightLine(attackerCenter, attackerRadiusMm, targetCenter, targetUnit.BaseSize, _board.Terrain, modelBlockers);
+
+        if (!losResult.HasLineOfSight)
+        {
+            _statusLabel.Text = "No line of sight to target. Pick another target or Cancel.";
+            return;
+        }
+
+        _pendingConfirmTargetId = targetId;
+        _awaitingTarget = false;
+        _awaitingTargetSection.Visible = false;
+        _confirmTargetSection.Visible = true;
+        _confirmTargetLabel.Text = $"Attack {_board.GetModelLabel(targetId)}?";
+        _statusLabel.Text = string.Empty;
+
+        _targetingLine.ShowLine(losResult.FromPoint!.Value, losResult.ToPoint!.Value);
+    }
+
+    private async Task ConfirmAttack()
+    {
+        if (_pendingConfirmTargetId is not Guid targetId)
+        {
+            return;
+        }
+
+        _pendingConfirmTargetId = null;
+        _confirmTargetSection.Visible = false;
+        _targetingLine.Clear();
+
+        _confirmAttackButton.Disabled = true;
+        try
+        {
+            await ResolveTargetSelection(targetId);
+        }
+        finally
+        {
+            _confirmAttackButton.Disabled = false;
+        }
+    }
+
+    private void CancelConfirmation()
+    {
+        _pendingConfirmTargetId = null;
+        _confirmTargetSection.Visible = false;
+        _targetingLine.Clear();
+        _awaitingTarget = true;
+        _awaitingTargetSection.Visible = true;
+    }
+
     private void CancelTargeting()
     {
         _awaitingTarget = false;
+        _pendingConfirmTargetId = null;
+        _confirmTargetSection.Visible = false;
+        _targetingLine.Clear();
         _awaitingTargetSection.Visible = false;
         RenderForSelection();
     }

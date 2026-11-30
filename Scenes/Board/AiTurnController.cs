@@ -78,7 +78,13 @@ public class AiTurnController
             }
         }
 
-        var decision = AiTacticalPlanner.Decide(model, unit, spells, enemies, _board.Terrain);
+        var allOtherModels = new List<(Dto.ModelInstance Model, Dto.UnitDefinition Unit)>();
+        foreach (var (otherModel, otherUnit) in _board.GetOtherModelDetails(model.Id))
+        {
+            allOtherModels.Add((otherModel, otherUnit));
+        }
+
+        var decision = AiTacticalPlanner.Decide(model, unit, spells, enemies, allOtherModels, _board.Terrain);
 
         if (decision.TargetModelId is null)
         {
