@@ -3,7 +3,7 @@ using WarmachineClient.Api.Dto;
 
 namespace WarmachineClient.Rules;
 
-public record AttackResult(DiceRollResult ToHitRoll, bool Hit, DiceRollResult? DamageRoll, int DamageDealt)
+public record AttackResult(DiceRollResult ToHitRoll, bool Hit, DiceRollResult? DamageRoll, int DamageDealt, int BonusDamageDie = 0)
 {
     /// <summary>
     /// A doubles damage roll knocks the target down - a simplified stand-in for the real rulebook's
@@ -14,14 +14,14 @@ public record AttackResult(DiceRollResult ToHitRoll, bool Hit, DiceRollResult? D
 
 public static class AttackResolver
 {
-    public static AttackResult ResolveMeleeAttack(UnitDefinition attackerUnit, UnitDefinition targetUnit)
+    public static AttackResult ResolveMeleeAttack(UnitDefinition attackerUnit, UnitDefinition targetUnit, bool chargeDamageBonus = false)
     {
-        return Resolve(attackerUnit.MeleeAttack, attackerUnit.MeleeWeaponPow, targetUnit);
+        return Resolve(attackerUnit.MeleeAttack, attackerUnit.MeleeWeaponPow, targetUnit, chargeDamageBonus);
     }
 
-    public static AttackResult ResolveRangedAttack(UnitDefinition attackerUnit, UnitDefinition targetUnit)
+    public static AttackResult ResolveRangedAttack(UnitDefinition attackerUnit, UnitDefinition targetUnit, int toHitBonus = 0)
     {
-        return Resolve(attackerUnit.RangedAttack, attackerUnit.RangedWeaponPow, targetUnit);
+        return Resolve(attackerUnit.RangedAttack + toHitBonus, attackerUnit.RangedWeaponPow, targetUnit);
     }
 
     public static AttackResult ResolveSpellAttack(UnitDefinition attackerUnit, Spell spell, UnitDefinition targetUnit)
@@ -29,7 +29,7 @@ public static class AttackResolver
         return Resolve(attackerUnit.ArcaneAttack, spell.Pow, targetUnit);
     }
 
-    private static AttackResult Resolve(int toHitStat, int pow, UnitDefinition targetUnit)
+    private static AttackResult Resolve(int toHitStat, int pow, UnitDefinition targetUnit, bool chargeDamageBonus = false)
     {
         var toHitRoll = DiceRoller.Roll2d6();
         var hit = toHitRoll.Total + toHitStat >= targetUnit.Defense;
@@ -41,6 +41,13 @@ public static class AttackResolver
 
         var damageRoll = DiceRoller.Roll2d6();
         var damageDealt = Math.Max(0, damageRoll.Total + pow - targetUnit.Armor);
+
+        if (chargeDamageBonus)
+        {
+            var bonusDie = DiceRoller.RollBonusDie();
+            damageDealt += bonusDie;
+            return new AttackResult(toHitRoll, true, damageRoll, damageDealt, bonusDie);
+        }
 
         return new AttackResult(toHitRoll, true, damageRoll, damageDealt);
     }

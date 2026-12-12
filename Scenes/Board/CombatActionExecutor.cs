@@ -48,7 +48,9 @@ public static class CombatActionExecutor
         Dto.UnitDefinition targetUnit,
         CombatActionKind kind,
         Dto.Spell? spell,
-        string logPrefix = "")
+        string logPrefix = "",
+        int toHitBonus = 0,
+        bool chargeDamageBonus = false)
     {
         double rangeInches;
         Dto.CombatLogEventType eventType;
@@ -104,8 +106,8 @@ public static class CombatActionExecutor
 
         var result = kind switch
         {
-            CombatActionKind.Melee => AttackResolver.ResolveMeleeAttack(attackerUnit, targetUnit),
-            CombatActionKind.Ranged => AttackResolver.ResolveRangedAttack(attackerUnit, targetUnit),
+            CombatActionKind.Melee => AttackResolver.ResolveMeleeAttack(attackerUnit, targetUnit, chargeDamageBonus),
+            CombatActionKind.Ranged => AttackResolver.ResolveRangedAttack(attackerUnit, targetUnit, toHitBonus),
             CombatActionKind.Spell => AttackResolver.ResolveSpellAttack(attackerUnit, spell!, targetUnit),
             _ => throw new InvalidOperationException()
         };
@@ -113,7 +115,7 @@ public static class CombatActionExecutor
         var toHitStat = kind switch
         {
             CombatActionKind.Melee => attackerUnit.MeleeAttack,
-            CombatActionKind.Ranged => attackerUnit.RangedAttack,
+            CombatActionKind.Ranged => attackerUnit.RangedAttack + toHitBonus,
             CombatActionKind.Spell => attackerUnit.ArcaneAttack,
             _ => 0
         };
@@ -139,9 +141,10 @@ public static class CombatActionExecutor
             return new AttackOutcome(true, null, result, missSummary, false, null, null, 0, false, false);
         }
 
+        var bonusDieSuffix = result.BonusDamageDie > 0 ? $" +{result.BonusDamageDie} (charge bonus die)" : "";
         var hitSummary =
             $"To-hit: {result.ToHitRoll.Total} vs DEF {targetUnit.Defense} -> Hit. " +
-            $"Damage: {result.DamageRoll!.Die1}+{result.DamageRoll.Die2}={result.DamageRoll.Total} " +
+            $"Damage: {result.DamageRoll!.Die1}+{result.DamageRoll.Die2}={result.DamageRoll.Total}{bonusDieSuffix} " +
             $"- ARM {targetUnit.Armor} = {result.DamageDealt}";
 
         if (targetUnit.DamageColumns.Count > 0)
@@ -376,7 +379,8 @@ public static class CombatActionExecutor
         }
         else
         {
-            var damageText = $"rolled {result.DamageRoll!.Die1}+{result.DamageRoll.Die2}={result.DamageRoll.Total} " +
+            var bonusDieText = result.BonusDamageDie > 0 ? $" +{result.BonusDamageDie} (charge bonus die)" : "";
+            var damageText = $"rolled {result.DamageRoll!.Die1}+{result.DamageRoll.Die2}={result.DamageRoll.Total}{bonusDieText} " +
                               $"+{pow} -ARM {targetUnit.Armor} = {result.DamageDealt}";
             description = $"{logPrefix}{board.GetModelLabel(attackerId)} {verb} {board.GetModelLabel(targetId)} " +
                            $"({toHitText}; {damageText}) for {result.DamageDealt} damage.{hitSuffix}";
