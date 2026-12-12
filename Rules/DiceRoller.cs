@@ -14,4 +14,6 @@ public static class DiceRoller
         var die2 = Random.Next(1, 7);
         return new DiceRollResult(die1, die2, die1 + die2, die1 == die2);
     }
+
+    public static int RollBonusDie() => Random.Next(1, 7);
 }
