@@ -24,6 +24,7 @@ public partial class ModelInstanceView : Node2D
     private bool _dragging;
     private bool _dragIsBlocked;
     private Vector2 _dragStartWorldPos;
+    private float _dragMaxDistanceMm;
 
     public Guid ModelId => _model?.Id ?? Guid.Empty;
 
@@ -89,8 +90,13 @@ public partial class ModelInstanceView : Node2D
         if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true })
         {
             EmitSignal(SignalName.Selected, this);
-            _dragging = true;
-            _dragStartWorldPos = new Vector2((float)_model!.X, (float)_model.Y);
+
+            if (_board is not null && _model is not null && _board.TryGetMovementAllowance(_model.Id, out var maxMm))
+            {
+                _dragging = true;
+                _dragStartWorldPos = new Vector2((float)_model.X, (float)_model.Y);
+                _dragMaxDistanceMm = maxMm;
+            }
         }
     }
 
@@ -104,9 +110,16 @@ public partial class ModelInstanceView : Node2D
         switch (@event)
         {
             case InputEventMouseMotion:
-                GlobalPosition = GetGlobalMousePosition();
+                var candidateWorld = GetGlobalMousePosition() / Board.PixelsPerUnit;
+                var offset = candidateWorld - _dragStartWorldPos;
+                if (offset.Length() > _dragMaxDistanceMm)
+                {
+                    candidateWorld = _dragStartWorldPos + offset.Normalized() * _dragMaxDistanceMm;
+                }
+
+                GlobalPosition = candidateWorld * Board.PixelsPerUnit;
                 _dragIsBlocked = !MovementValidator.IsMoveClear(
-                    _dragStartWorldPos, GlobalPosition / Board.PixelsPerUnit, _radius, GetObstructions());
+                    _dragStartWorldPos, candidateWorld, _radius, GetObstructions());
                 QueueRedraw();
                 break;
             case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false }:
@@ -141,6 +154,14 @@ public partial class ModelInstanceView : Node2D
         }
 
         var worldPos = GlobalPosition / Board.PixelsPerUnit;
+
+        if ((worldPos - _dragStartWorldPos).Length() > _dragMaxDistanceMm)
+        {
+            GD.Print($"Rejected move for {_model.Id}: exceeds movement allowance.");
+            Position = new Vector2((float)_model.X, (float)_model.Y) * Board.PixelsPerUnit;
+            QueueRedraw();
+            return;
+        }
 
         if (!MovementValidator.IsMoveClear(_dragStartWorldPos, worldPos, _radius, GetObstructions()))
         {
