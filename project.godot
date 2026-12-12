@@ -11,15 +11,15 @@ config_version=5
 [application]
 
 config/name="WarmachineClient"
+run/main_scene="res://Scenes/Main/MainMenu.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://icon.svg"
-run/main_scene="res://Scenes/Main/MainMenu.tscn"
-
-[dotnet]
-
-project/assembly_name="WarmachineClient"
 
 [autoload]
 
 ApiSettings="*res://Autoload/ApiSettings.cs"
 CatalogState="*res://Autoload/CatalogState.cs"
+
+[dotnet]
+
+project/assembly_name="WarmachineClient"

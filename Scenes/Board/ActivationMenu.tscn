@@ -33,6 +33,29 @@ layout_mode = 2
 autowrap_mode = 3
 text = "Already activated this round."
 
+[node name="MovementSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+layout_mode = 2
+
+[node name="ForfeitButton" type="Button" parent="Panel/VBoxContainer/MovementSection"]
+layout_mode = 2
+text = "Forfeit"
+
+[node name="AimButton" type="Button" parent="Panel/VBoxContainer/MovementSection"]
+layout_mode = 2
+text = "Aim"
+
+[node name="AdvanceButton" type="Button" parent="Panel/VBoxContainer/MovementSection"]
+layout_mode = 2
+text = "Advance"
+
+[node name="RunButton" type="Button" parent="Panel/VBoxContainer/MovementSection"]
+layout_mode = 2
+text = "Run"
+
+[node name="ChargeButton" type="Button" parent="Panel/VBoxContainer/MovementSection"]
+layout_mode = 2
+text = "Charge"
+
 [node name="ActionsSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
 layout_mode = 2
 

@@ -22,6 +22,13 @@ public partial class ActivationMenu : CanvasLayer
     private Label _headerLabel = null!;
     private Label _alreadyActivatedLabel = null!;
 
+    private Control _movementSection = null!;
+    private Button _forfeitButton = null!;
+    private Button _aimButton = null!;
+    private Button _advanceButton = null!;
+    private Button _runButton = null!;
+    private Button _chargeButton = null!;
+
     private Control _actionsSection = null!;
     private Button _meleeButton = null!;
     private Button _rangedButton = null!;
@@ -64,11 +71,25 @@ public partial class ActivationMenu : CanvasLayer
     private bool _isDraggingPanel;
     private Vector2 _dragGrabOffset;
 
+    private MovementActionType? _chosenMovementAction;
+    private Guid? _movementChosenModelId;
+    private Vector2 _activationStartPos;
+    private double _activationStartFacing;
+    private int _rangedToHitBonus;
+    private bool _chargeMeleeOnly;
+
     public override void _Ready()
     {
         _panelRoot = GetNode<Control>("Panel");
         _headerLabel = GetNode<Label>("Panel/VBoxContainer/HeaderLabel");
         _alreadyActivatedLabel = GetNode<Label>("Panel/VBoxContainer/AlreadyActivatedLabel");
+
+        _movementSection = GetNode<Control>("Panel/VBoxContainer/MovementSection");
+        _forfeitButton = GetNode<Button>("Panel/VBoxContainer/MovementSection/ForfeitButton");
+        _aimButton = GetNode<Button>("Panel/VBoxContainer/MovementSection/AimButton");
+        _advanceButton = GetNode<Button>("Panel/VBoxContainer/MovementSection/AdvanceButton");
+        _runButton = GetNode<Button>("Panel/VBoxContainer/MovementSection/RunButton");
+        _chargeButton = GetNode<Button>("Panel/VBoxContainer/MovementSection/ChargeButton");
 
         _actionsSection = GetNode<Control>("Panel/VBoxContainer/ActionsSection");
         _meleeButton = GetNode<Button>("Panel/VBoxContainer/ActionsSection/MeleeButton");
@@ -94,6 +115,21 @@ public partial class ActivationMenu : CanvasLayer
         _apiSettings = GetNode<ApiSettings>("/root/ApiSettings");
         _board = GetParent<Board>();
         _targetingLine = _board.GetNode<TargetingLineOverlay>("TargetingLine");
+
+        _forfeitButton.Pressed += () =>
+        {
+            _chosenMovementAction = MovementActionType.Forfeit;
+            RenderForSelection();
+        };
+        _aimButton.Pressed += () =>
+        {
+            _chosenMovementAction = MovementActionType.Aim;
+            _rangedToHitBonus = 2;
+            RenderForSelection();
+        };
+        _advanceButton.Pressed += () => _statusLabel.Text = "Advance is not yet available.";
+        _runButton.Pressed += () => _statusLabel.Text = "Run is not yet available.";
+        _chargeButton.Pressed += () => _statusLabel.Text = "Charge is not yet available.";
 
         _meleeButton.Pressed += () => BeginTargeting(PendingActionType.Melee);
         _rangedButton.Pressed += () => BeginTargeting(PendingActionType.Ranged);
@@ -166,6 +202,7 @@ public partial class ActivationMenu : CanvasLayer
         if (_pendingTargetModel is not null)
         {
             _panelRoot.Visible = true;
+            _movementSection.Visible = false;
             _actionsSection.Visible = false;
             _awaitingTargetSection.Visible = false;
             _confirmTargetSection.Visible = false;
@@ -200,16 +237,44 @@ public partial class ActivationMenu : CanvasLayer
 
         if (model.HasActivated)
         {
+            ResetMovementChoice();
+            _movementSection.Visible = false;
             _actionsSection.Visible = false;
             _alreadyActivatedLabel.Visible = true;
             return;
         }
 
         _alreadyActivatedLabel.Visible = false;
+
+        if (_movementChosenModelId != selectedId.Value)
+        {
+            ResetMovementChoice();
+        }
+
+        if (_chosenMovementAction is null)
+        {
+            _movementChosenModelId = selectedId.Value;
+            _activationStartPos = new Vector2((float)model.X, (float)model.Y);
+            _activationStartFacing = model.Facing;
+            _movementSection.Visible = true;
+            _actionsSection.Visible = false;
+            return;
+        }
+
+        _movementSection.Visible = false;
         _actionsSection.Visible = true;
-        _rangedButton.Visible = unit.RangedWeaponRof > 0;
+        _rangedButton.Visible = unit.RangedWeaponRof > 0 && !_chargeMeleeOnly;
 
         _ = LoadSpellsFor(unit);
+    }
+
+    private void ResetMovementChoice()
+    {
+        _chosenMovementAction = null;
+        _movementChosenModelId = null;
+        _rangedToHitBonus = 0;
+        _chargeMeleeOnly = false;
+        _board.ClearMovementAllowance();
     }
 
     private async Task LoadSpellsFor(Dto.UnitDefinition unit)
@@ -223,7 +288,7 @@ public partial class ActivationMenu : CanvasLayer
             _attackerSpells = new List<Dto.Spell>();
         }
 
-        var hasSpells = _attackerSpells.Count > 0;
+        var hasSpells = _attackerSpells.Count > 0 && !_chargeMeleeOnly;
         _spellRow.Visible = hasSpells;
         _castSpellButton.Visible = hasSpells;
 
@@ -398,7 +463,13 @@ public partial class ActivationMenu : CanvasLayer
 
         var outcome = await CombatActionExecutor.ResolveAttackAsync(
             _apiSettings.Client, _board, attackerId, attackerModel, attackerUnit,
-            targetId, targetModel, targetUnit, kind, _pendingSpell);
+            targetId, targetModel, targetUnit, kind, _pendingSpell,
+            toHitBonus: kind == CombatActionExecutor.CombatActionKind.Ranged ? _rangedToHitBonus : 0);
+
+        if (kind == CombatActionExecutor.CombatActionKind.Ranged)
+        {
+            _rangedToHitBonus = 0;
+        }
 
         if (!outcome.Resolved)
         {
