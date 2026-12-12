@@ -29,6 +29,11 @@ public partial class ActivationMenu : CanvasLayer
     private Button _runButton = null!;
     private Button _chargeButton = null!;
 
+    private Control _advanceRunSection = null!;
+    private Label _advanceRunLabel = null!;
+    private Button _advanceRunContinueButton = null!;
+    private Button _advanceRunCancelButton = null!;
+
     private Control _actionsSection = null!;
     private Button _meleeButton = null!;
     private Button _rangedButton = null!;
@@ -91,6 +96,11 @@ public partial class ActivationMenu : CanvasLayer
         _runButton = GetNode<Button>("Panel/VBoxContainer/MovementSection/RunButton");
         _chargeButton = GetNode<Button>("Panel/VBoxContainer/MovementSection/ChargeButton");
 
+        _advanceRunSection = GetNode<Control>("Panel/VBoxContainer/AdvanceRunSection");
+        _advanceRunLabel = GetNode<Label>("Panel/VBoxContainer/AdvanceRunSection/AdvanceRunLabel");
+        _advanceRunContinueButton = GetNode<Button>("Panel/VBoxContainer/AdvanceRunSection/AdvanceRunContinueButton");
+        _advanceRunCancelButton = GetNode<Button>("Panel/VBoxContainer/AdvanceRunSection/AdvanceRunCancelButton");
+
         _actionsSection = GetNode<Control>("Panel/VBoxContainer/ActionsSection");
         _meleeButton = GetNode<Button>("Panel/VBoxContainer/ActionsSection/MeleeButton");
         _rangedButton = GetNode<Button>("Panel/VBoxContainer/ActionsSection/RangedButton");
@@ -127,9 +137,11 @@ public partial class ActivationMenu : CanvasLayer
             _rangedToHitBonus = 2;
             RenderForSelection();
         };
-        _advanceButton.Pressed += () => _statusLabel.Text = "Advance is not yet available.";
-        _runButton.Pressed += () => _statusLabel.Text = "Run is not yet available.";
+        _advanceButton.Pressed += BeginAdvance;
+        _runButton.Pressed += BeginRun;
         _chargeButton.Pressed += () => _statusLabel.Text = "Charge is not yet available.";
+        _advanceRunContinueButton.Pressed += () => _ = AdvanceRunContinue();
+        _advanceRunCancelButton.Pressed += () => _ = AbandonInProgressMovement();
 
         _meleeButton.Pressed += () => BeginTargeting(PendingActionType.Melee);
         _rangedButton.Pressed += () => BeginTargeting(PendingActionType.Ranged);
@@ -203,6 +215,7 @@ public partial class ActivationMenu : CanvasLayer
         {
             _panelRoot.Visible = true;
             _movementSection.Visible = false;
+            _advanceRunSection.Visible = false;
             _actionsSection.Visible = false;
             _awaitingTargetSection.Visible = false;
             _confirmTargetSection.Visible = false;
@@ -239,6 +252,7 @@ public partial class ActivationMenu : CanvasLayer
         {
             ResetMovementChoice();
             _movementSection.Visible = false;
+            _advanceRunSection.Visible = false;
             _actionsSection.Visible = false;
             _alreadyActivatedLabel.Visible = true;
             return;
@@ -248,6 +262,12 @@ public partial class ActivationMenu : CanvasLayer
 
         if (_movementChosenModelId != selectedId.Value)
         {
+            if (_chosenMovementAction is MovementActionType.Advance or MovementActionType.Run)
+            {
+                _ = AbandonInProgressMovement();
+                return;
+            }
+
             ResetMovementChoice();
         }
 
@@ -257,11 +277,13 @@ public partial class ActivationMenu : CanvasLayer
             _activationStartPos = new Vector2((float)model.X, (float)model.Y);
             _activationStartFacing = model.Facing;
             _movementSection.Visible = true;
+            _advanceRunSection.Visible = false;
             _actionsSection.Visible = false;
             return;
         }
 
         _movementSection.Visible = false;
+        _advanceRunSection.Visible = false;
         _actionsSection.Visible = true;
         _rangedButton.Visible = unit.RangedWeaponRof > 0 && !_chargeMeleeOnly;
 
@@ -275,6 +297,87 @@ public partial class ActivationMenu : CanvasLayer
         _rangedToHitBonus = 0;
         _chargeMeleeOnly = false;
         _board.ClearMovementAllowance();
+    }
+
+    private void BeginAdvance()
+    {
+        var selectedId = _board.SelectedModelInstanceId;
+        if (!selectedId.HasValue)
+        {
+            return;
+        }
+
+        var details = _board.GetModelDetails(selectedId.Value);
+        if (details is null)
+        {
+            return;
+        }
+
+        var (_, unit, _) = details.Value;
+        _chosenMovementAction = MovementActionType.Advance;
+        _board.SetMovementAllowance(selectedId.Value, (float)Units.ToMm(unit.Speed));
+        ShowAdvanceRunSection("Drag the model up to its SPD, then press Continue.");
+    }
+
+    private void BeginRun()
+    {
+        var selectedId = _board.SelectedModelInstanceId;
+        if (!selectedId.HasValue)
+        {
+            return;
+        }
+
+        var details = _board.GetModelDetails(selectedId.Value);
+        if (details is null)
+        {
+            return;
+        }
+
+        var (_, unit, _) = details.Value;
+        _chosenMovementAction = MovementActionType.Run;
+        _board.SetMovementAllowance(selectedId.Value, (float)Units.ToMm(unit.Speed + 5));
+        ShowAdvanceRunSection("Drag the model up to SPD+5, then press Continue. This forfeits the combat action.");
+    }
+
+    private void ShowAdvanceRunSection(string label)
+    {
+        _movementSection.Visible = false;
+        _advanceRunSection.Visible = true;
+        _advanceRunLabel.Text = label;
+    }
+
+    private async Task AdvanceRunContinue()
+    {
+        _board.ClearMovementAllowance();
+        _advanceRunSection.Visible = false;
+
+        if (_chosenMovementAction == MovementActionType.Run)
+        {
+            await EndActivation();
+            return;
+        }
+
+        RenderForSelection();
+    }
+
+    private async Task AbandonInProgressMovement()
+    {
+        _board.ClearMovementAllowance();
+        _advanceRunSection.Visible = false;
+
+        if (_movementChosenModelId is Guid id)
+        {
+            var current = _board.GetModelDetails(id);
+            if (current is not null &&
+                (current.Value.Model.X != _activationStartPos.X || current.Value.Model.Y != _activationStartPos.Y))
+            {
+                await _board.MoveModelAsync(id, _activationStartPos.X, _activationStartPos.Y, _activationStartFacing);
+                _board.SelectModel(id);
+            }
+        }
+
+        ResetMovementChoice();
+        RenderForSelection();
     }
 
     private async Task LoadSpellsFor(Dto.UnitDefinition unit)
@@ -477,6 +580,7 @@ public partial class ActivationMenu : CanvasLayer
             return;
         }
 
+        ResetMovementChoice();
         _awaitingTarget = false;
         _awaitingTargetSection.Visible = false;
         _resultLabel.Text = outcome.ResultSummary;
@@ -508,6 +612,7 @@ public partial class ActivationMenu : CanvasLayer
         try
         {
             await CombatActionExecutor.MarkActivatedAsync(_apiSettings.Client, selectedId.Value);
+            ResetMovementChoice();
             await _board.RefreshModels();
         }
         catch (Exception ex)

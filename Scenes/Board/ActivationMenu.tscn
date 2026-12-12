@@ -56,6 +56,22 @@ text = "Run"
 layout_mode = 2
 text = "Charge"
 
+[node name="AdvanceRunSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+layout_mode = 2
+
+[node name="AdvanceRunLabel" type="Label" parent="Panel/VBoxContainer/AdvanceRunSection"]
+layout_mode = 2
+autowrap_mode = 3
+text = ""
+
+[node name="AdvanceRunContinueButton" type="Button" parent="Panel/VBoxContainer/AdvanceRunSection"]
+layout_mode = 2
+text = "Continue"
+
+[node name="AdvanceRunCancelButton" type="Button" parent="Panel/VBoxContainer/AdvanceRunSection"]
+layout_mode = 2
+text = "Cancel"
+
 [node name="ActionsSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
 layout_mode = 2
 
