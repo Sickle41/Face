@@ -49,6 +49,8 @@ public partial class Board : Node2D
     private readonly Dictionary<Guid, string> _modelDesignations = new();
     private List<TerrainFeature> _terrain = new();
     private ModelInstanceView? _selectedModelView;
+    private Guid? _movementAllowanceModelId;
+    private float _movementAllowanceMaxMm;
 
     public Guid? SelectedModelInstanceId => _selectedModelView?.ModelId;
     public GameSession? Session => _session;
@@ -297,6 +299,34 @@ public partial class Board : Node2D
     private void OnModelViewSelected(ModelInstanceView view)
     {
         if (_selectedModelView == view)
+        {
+            return;
+        }
+
+        _selectedModelView?.SetSelected(false);
+        _selectedModelView = view;
+        _selectedModelView.SetSelected(true);
+        EmitSignal(SignalName.SelectionChanged);
+    }
+
+    public void SetMovementAllowance(Guid modelId, float maxDistanceMm)
+    {
+        _movementAllowanceModelId = modelId;
+        _movementAllowanceMaxMm = maxDistanceMm;
+    }
+
+    public void ClearMovementAllowance() => _movementAllowanceModelId = null;
+
+    public bool TryGetMovementAllowance(Guid modelId, out float maxDistanceMm)
+    {
+        maxDistanceMm = _movementAllowanceMaxMm;
+        return _movementAllowanceModelId == modelId;
+    }
+
+    public void SelectModel(Guid modelId)
+    {
+        var view = _models.GetChildren().OfType<ModelInstanceView>().FirstOrDefault(v => v.ModelId == modelId);
+        if (view is null)
         {
             return;
         }
