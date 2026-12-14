@@ -133,7 +133,7 @@ public class AiTurnController
             targetModel.Id, targetModel, targetUnit,
             decision.AttackKind.Value, decision.Spell, LogPrefix,
             toHitBonus: decision.IsAim ? 2 : 0,
-            chargeDamageBonus: decision.IsCharge);
+            chargeDamageBonus: decision.ChargeGrantsBonus);
 
         var attackVerb = decision.IsAim ? "aims and attacks" : "attacks";
 

@@ -20,7 +20,8 @@ public record AiDecision(
     CombatActionExecutor.CombatActionKind? AttackKind,
     Spell? Spell,
     bool IsCharge = false,
-    bool IsAim = false);
+    bool IsAim = false,
+    bool ChargeGrantsBonus = false);
 
 /// <summary>
 /// Decides one model's activation for an AI-controlled participant: who to attack (favoring the
@@ -160,7 +161,8 @@ public static class AiTacticalPlanner
                     chargeTarget.Model.Id,
                     CombatActionExecutor.CombatActionKind.Melee,
                     null,
-                    IsCharge: true);
+                    IsCharge: true,
+                    ChargeGrantsBonus: chargeResult.BonusEligible);
             }
         }
 
@@ -194,6 +196,7 @@ public static class AiTacticalPlanner
             (ModelInstance Model, UnitDefinition Unit)? bestChargeTarget = null;
             var bestChargeScore = double.NegativeInfinity;
             var bestChargeDestination = attackerPos;
+            var bestChargeBonusEligible = false;
 
             foreach (var enemy in livingEnemies)
             {
@@ -220,6 +223,7 @@ public static class AiTacticalPlanner
                     bestChargeScore = killScore;
                     bestChargeTarget = enemy;
                     bestChargeDestination = chargeResult.Destination;
+                    bestChargeBonusEligible = chargeResult.BonusEligible;
                 }
             }
 
@@ -230,7 +234,8 @@ public static class AiTacticalPlanner
                     bestChargeTarget.Value.Model.Id,
                     CombatActionExecutor.CombatActionKind.Melee,
                     null,
-                    IsCharge: true);
+                    IsCharge: true,
+                    ChargeGrantsBonus: bestChargeBonusEligible);
             }
         }
 

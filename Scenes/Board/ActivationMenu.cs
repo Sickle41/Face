@@ -484,7 +484,7 @@ public partial class ActivationMenu : CanvasLayer
 
         await _board.MoveModelAsync(_actingModelId, result.Destination.X, result.Destination.Y, attackerModel.Facing);
 
-        _chargeDamageBonusPending = true;
+        _chargeDamageBonusPending = result.BonusEligible;
         _chargeMeleeOnly = true;
         _board.SelectModel(_actingModelId);
     }
