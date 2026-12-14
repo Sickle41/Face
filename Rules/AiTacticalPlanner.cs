@@ -89,6 +89,11 @@ public static class AiTacticalPlanner
 
             foreach (var option in options)
             {
+                if (!CanEverDamage(option.Pow, enemy.Unit.Armor))
+                {
+                    continue;
+                }
+
                 var hitProb = HitProbability(option.ToHitStat, enemy.Unit.Defense);
                 var expectedDamage = hitProb * Math.Max(0, 7 + option.Pow - enemy.Unit.Armor);
                 var killScore = expectedDamage / effectiveHp;
@@ -200,6 +205,11 @@ public static class AiTacticalPlanner
 
             foreach (var enemy in livingEnemies)
             {
+                if (!CanEverDamage(meleeOption.Pow, enemy.Unit.Armor))
+                {
+                    continue;
+                }
+
                 var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
                 var targetRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
 
@@ -239,6 +249,14 @@ public static class AiTacticalPlanner
             }
         }
 
+        if (bestOverallTarget is null)
+        {
+            // Every living enemy is unhurtable by every weapon this unit has (even a max roll can't
+            // exceed their Armor) - nothing productive to do, so hold position rather than "attacking"
+            // something with zero chance of ever landing damage.
+            return new AiDecision(null, null, null, null);
+        }
+
         var target = bestOverallTarget!.Value;
         var chosenOption = bestOverallOption!.Value;
         var targetPos = new Vector2((float)target.Model.X, (float)target.Model.Y);
@@ -272,6 +290,13 @@ public static class AiTacticalPlanner
     /// </summary>
     private static bool PrefersCharge(UnitDefinition unit) =>
         unit.RangedWeaponRof <= 0 || unit.MeleeWeaponPow > unit.RangedWeaponPow;
+
+    /// <summary>
+    /// Hard floor for targeting: true unless even a maximum damage roll (12 + POW) could never exceed
+    /// the target's Armor, i.e. there's truly zero chance of ever doing damage with this weapon. A
+    /// low-but-nonzero chance still passes - this only excludes mathematically hopeless attacks.
+    /// </summary>
+    private static bool CanEverDamage(int pow, int armor) => 12 + pow - armor > 0;
 
     private static List<LosBlocker> BuildBlockers(
         List<(ModelInstance Model, UnitDefinition Unit)> others, Guid excludeTargetId)
