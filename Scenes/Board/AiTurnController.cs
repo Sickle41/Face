@@ -99,7 +99,10 @@ public class AiTurnController
         if (decision.MoveToPosition is Vector2 destination)
         {
             await _board.MoveModelAsync(model.Id, destination.X, destination.Y, model.Facing);
-            await LogAsync(model.Id, Dto.CombatLogEventType.Movement, $"{attackerLabel} moves toward {targetLabel}.");
+            var moveDescription = decision.IsCharge
+                ? $"{attackerLabel} charges {targetLabel}."
+                : $"{attackerLabel} moves toward {targetLabel}.";
+            await LogAsync(model.Id, Dto.CombatLogEventType.Movement, moveDescription);
 
             var movedDetails = _board.GetModelDetails(model.Id);
             if (movedDetails is not null)
@@ -128,7 +131,11 @@ public class AiTurnController
         var outcome = await CombatActionExecutor.ResolveAttackAsync(
             _client, _board, model.Id, model, unit,
             targetModel.Id, targetModel, targetUnit,
-            decision.AttackKind.Value, decision.Spell, LogPrefix);
+            decision.AttackKind.Value, decision.Spell, LogPrefix,
+            toHitBonus: decision.IsAim ? 2 : 0,
+            chargeDamageBonus: decision.IsCharge);
+
+        var attackVerb = decision.IsAim ? "aims and attacks" : "attacks";
 
         if (!outcome.Resolved)
         {
@@ -144,15 +151,15 @@ public class AiTurnController
                 outcome.PendingColumnDamage, outcome.PendingColumnKnockdown, LogPrefix);
 
             return columnOutcome.NoOpenColumns
-                ? $"{attackerLabel} attacks {targetLabel} - already destroyed."
-                : $"{attackerLabel} attacks {targetLabel}: {columnOutcome.ColumnName} " +
+                ? $"{attackerLabel} {attackVerb} {targetLabel} - already destroyed."
+                : $"{attackerLabel} {attackVerb} {targetLabel}: {columnOutcome.ColumnName} " +
                   $"({columnOutcome.BoxesFilled}/{columnOutcome.TotalBoxes})" +
                   (columnOutcome.AllDestroyed ? " - DESTROYED." : ".");
         }
 
         return outcome.TargetDestroyed
-            ? $"{attackerLabel} attacks {targetLabel} - destroyed!"
-            : $"{attackerLabel} attacks {targetLabel}: {outcome.ResultSummary}";
+            ? $"{attackerLabel} {attackVerb} {targetLabel} - destroyed!"
+            : $"{attackerLabel} {attackVerb} {targetLabel}: {outcome.ResultSummary}";
     }
 
     private async Task LogAsync(Guid actorId, Dto.CombatLogEventType eventType, string description)

@@ -78,7 +78,7 @@ public static class CombatActionExecutor
         }
 
         var distanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, targetModel, targetUnit);
-        if (distanceInches > rangeInches)
+        if (distanceInches > rangeInches + RangeCheck.ToleranceInches)
         {
             return new AttackOutcome(
                 false,

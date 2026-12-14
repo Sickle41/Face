@@ -5,6 +5,13 @@ namespace WarmachineClient.Rules;
 
 public static class RangeCheck
 {
+    /// <summary>
+    /// Slack applied when comparing a measured distance against a weapon's range, to absorb float/double
+    /// rounding noise (e.g. a charge destination computed in float32 landing a fraction of an inch past
+    /// its exact target) rather than rejecting an attack that's visually and practically in range.
+    /// </summary>
+    public const double ToleranceInches = 0.01;
+
     /// <summary>Raw center-to-center distance, ignoring base size.</summary>
     public static double DistanceInInches(ModelInstance a, ModelInstance b)
     {

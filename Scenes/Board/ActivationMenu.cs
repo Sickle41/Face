@@ -571,7 +571,7 @@ public partial class ActivationMenu : CanvasLayer
         };
 
         var distanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, targetModel, targetUnit);
-        if (distanceInches > rangeInches)
+        if (distanceInches > rangeInches + RangeCheck.ToleranceInches)
         {
             _statusLabel.Text = $"Out of range ({distanceInches:0.0}\" > {rangeInches}\"). Pick another target or Cancel.";
             return;

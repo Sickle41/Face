@@ -18,7 +18,9 @@ public record AiDecision(
     Vector2? MoveToPosition,
     Guid? TargetModelId,
     CombatActionExecutor.CombatActionKind? AttackKind,
-    Spell? Spell);
+    Spell? Spell,
+    bool IsCharge = false,
+    bool IsAim = false);
 
 /// <summary>
 /// Decides one model's activation for an AI-controlled participant: who to attack (favoring the
@@ -131,6 +133,37 @@ public static class AiTacticalPlanner
             }
         }
 
+        // A unit whose melee weapon out-POWs its ranged weapon (or has none) prefers charging a target
+        // it would otherwise just advance into - the charge is strictly better (same destination, plus
+        // a bonus damage die) whenever it's legal. Charge legality is checked from the attacker's actual
+        // current position (as the real rules require declaring the charge before moving), which is
+        // stricter than the reachable-scan's "line of sight from the destination" check above, so this
+        // can still fail even though the plain-move engagement already succeeded.
+        if (bestReachableTarget is not null && bestReachableOption is not null &&
+            bestReachableOption.Value.Kind == CombatActionExecutor.CombatActionKind.Melee &&
+            bestReachableTravelMm > 0 &&
+            PrefersCharge(attackerUnit))
+        {
+            var chargeTarget = bestReachableTarget.Value;
+            var chargeTargetPos = new Vector2((float)chargeTarget.Model.X, (float)chargeTarget.Model.Y);
+            var chargeTargetRadiusMm = (float)Units.BaseRadiusMm(chargeTarget.Unit.BaseSize);
+
+            var chargeResult = ChargeMath.Evaluate(
+                attackerPos, attackerRadiusMm, attackerUnit.MeleeWeaponRange, attackerUnit.Speed + 3,
+                chargeTargetPos, chargeTargetRadiusMm, chargeTarget.Unit.BaseSize,
+                terrainList, BuildBlockers(livingOthers, chargeTarget.Model.Id), BuildObstructions(livingOthers, chargeTarget.Model.Id));
+
+            if (chargeResult.Legal)
+            {
+                return new AiDecision(
+                    chargeResult.Destination,
+                    chargeTarget.Model.Id,
+                    CombatActionExecutor.CombatActionKind.Melee,
+                    null,
+                    IsCharge: true);
+            }
+        }
+
         if (bestReachableTarget is not null && bestReachableOption is not null)
         {
             // Already in range: attack without moving. Otherwise move exactly far enough to engage -
@@ -138,11 +171,67 @@ public static class AiTacticalPlanner
             // required approach for safety, unlike the "just closing distance" fallback below.
             var moveToPosition = bestReachableTravelMm > 0 ? bestReachableDestination : (Vector2?)null;
 
+            // Ranged already won out over melee by expected damage (that's how it became the best
+            // reachable option) - if no movement is needed to use it, forfeiting the move for Aim's +2
+            // only adds more expected damage on top, for free. Aim is incompatible with moving at all,
+            // so this never applies when travel is required to reach range.
+            var isAim = bestReachableOption.Value.Kind == CombatActionExecutor.CombatActionKind.Ranged &&
+                        bestReachableTravelMm <= 0f;
+
             return new AiDecision(
                 moveToPosition,
                 bestReachableTarget.Value.Model.Id,
                 bestReachableOption.Value.Kind,
-                bestReachableOption.Value.Spell);
+                bestReachableOption.Value.Spell,
+                IsAim: isAim);
+        }
+
+        // Nothing engageable this activation via normal movement - try charging a target within reach
+        // (SPD+3) as a last resort before settling for the "just close distance" fallback below. Unlike
+        // the preference above, this applies regardless of weapon stats: doing something beats nothing.
+        {
+            var meleeOption = options.First(o => o.Kind == CombatActionExecutor.CombatActionKind.Melee);
+            (ModelInstance Model, UnitDefinition Unit)? bestChargeTarget = null;
+            var bestChargeScore = double.NegativeInfinity;
+            var bestChargeDestination = attackerPos;
+
+            foreach (var enemy in livingEnemies)
+            {
+                var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
+                var targetRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
+
+                var chargeResult = ChargeMath.Evaluate(
+                    attackerPos, attackerRadiusMm, attackerUnit.MeleeWeaponRange, attackerUnit.Speed + 3,
+                    enemyPos, targetRadiusMm, enemy.Unit.BaseSize,
+                    terrainList, BuildBlockers(livingOthers, enemy.Model.Id), BuildObstructions(livingOthers, enemy.Model.Id));
+
+                if (!chargeResult.Legal)
+                {
+                    continue;
+                }
+
+                var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
+                var hitProb = HitProbability(meleeOption.ToHitStat, enemy.Unit.Defense);
+                var expectedDamage = hitProb * Math.Max(0, 7 + meleeOption.Pow - enemy.Unit.Armor);
+                var killScore = expectedDamage / effectiveHp;
+
+                if (killScore > bestChargeScore)
+                {
+                    bestChargeScore = killScore;
+                    bestChargeTarget = enemy;
+                    bestChargeDestination = chargeResult.Destination;
+                }
+            }
+
+            if (bestChargeTarget is not null)
+            {
+                return new AiDecision(
+                    bestChargeDestination,
+                    bestChargeTarget.Value.Model.Id,
+                    CombatActionExecutor.CombatActionKind.Melee,
+                    null,
+                    IsCharge: true);
+            }
         }
 
         var target = bestOverallTarget!.Value;
@@ -171,6 +260,13 @@ public static class AiTacticalPlanner
             ? new AiDecision(destination, target.Model.Id, chosenOption.Kind, chosenOption.Spell)
             : new AiDecision(destination, target.Model.Id, null, null);
     }
+
+    /// <summary>
+    /// True if this unit should favor charging over a plain advance when both reach the same target:
+    /// it has no ranged weapon at all, or its melee weapon out-POWs the ranged one it does have.
+    /// </summary>
+    private static bool PrefersCharge(UnitDefinition unit) =>
+        unit.RangedWeaponRof <= 0 || unit.MeleeWeaponPow > unit.RangedWeaponPow;
 
     private static List<LosBlocker> BuildBlockers(
         List<(ModelInstance Model, UnitDefinition Unit)> others, Guid excludeTargetId)
