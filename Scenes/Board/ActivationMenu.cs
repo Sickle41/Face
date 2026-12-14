@@ -42,6 +42,10 @@ public partial class ActivationMenu : CanvasLayer
     private Button _castSpellButton = null!;
     private Button _endActivationButton = null!;
 
+    private Control _chargeTargetSection = null!;
+    private Label _chargeTargetLabel = null!;
+    private Button _chargeTargetCancelButton = null!;
+
     private Control _awaitingTargetSection = null!;
     private Label _awaitingTargetLabel = null!;
     private Button _cancelButton = null!;
@@ -82,6 +86,8 @@ public partial class ActivationMenu : CanvasLayer
     private double _activationStartFacing;
     private int _rangedToHitBonus;
     private bool _chargeMeleeOnly;
+    private bool _awaitingChargeTarget;
+    private bool _chargeDamageBonusPending;
 
     public override void _Ready()
     {
@@ -108,6 +114,10 @@ public partial class ActivationMenu : CanvasLayer
         _spellOption = GetNode<OptionButton>("Panel/VBoxContainer/ActionsSection/SpellRow/SpellOption");
         _castSpellButton = GetNode<Button>("Panel/VBoxContainer/ActionsSection/CastSpellButton");
         _endActivationButton = GetNode<Button>("Panel/VBoxContainer/ActionsSection/EndActivationButton");
+
+        _chargeTargetSection = GetNode<Control>("Panel/VBoxContainer/ChargeTargetSection");
+        _chargeTargetLabel = GetNode<Label>("Panel/VBoxContainer/ChargeTargetSection/ChargeTargetLabel");
+        _chargeTargetCancelButton = GetNode<Button>("Panel/VBoxContainer/ChargeTargetSection/ChargeTargetCancelButton");
 
         _awaitingTargetSection = GetNode<Control>("Panel/VBoxContainer/AwaitingTargetSection");
         _awaitingTargetLabel = GetNode<Label>("Panel/VBoxContainer/AwaitingTargetSection/AwaitingTargetLabel");
@@ -139,9 +149,10 @@ public partial class ActivationMenu : CanvasLayer
         };
         _advanceButton.Pressed += BeginAdvance;
         _runButton.Pressed += BeginRun;
-        _chargeButton.Pressed += () => _statusLabel.Text = "Charge is not yet available.";
+        _chargeButton.Pressed += BeginCharge;
         _advanceRunContinueButton.Pressed += () => _ = AdvanceRunContinue();
         _advanceRunCancelButton.Pressed += () => _ = AbandonInProgressMovement();
+        _chargeTargetCancelButton.Pressed += CancelChargeTargeting;
 
         _meleeButton.Pressed += () => BeginTargeting(PendingActionType.Melee);
         _rangedButton.Pressed += () => BeginTargeting(PendingActionType.Ranged);
@@ -183,6 +194,17 @@ public partial class ActivationMenu : CanvasLayer
 
     private void OnSelectionChanged()
     {
+        if (_awaitingChargeTarget)
+        {
+            var chargeTargetId = _board.SelectedModelInstanceId;
+            if (chargeTargetId.HasValue)
+            {
+                _ = TryExecuteCharge(chargeTargetId.Value);
+            }
+
+            return;
+        }
+
         if (_awaitingTarget)
         {
             var targetId = _board.SelectedModelInstanceId;
@@ -216,6 +238,7 @@ public partial class ActivationMenu : CanvasLayer
             _panelRoot.Visible = true;
             _movementSection.Visible = false;
             _advanceRunSection.Visible = false;
+            _chargeTargetSection.Visible = false;
             _actionsSection.Visible = false;
             _awaitingTargetSection.Visible = false;
             _confirmTargetSection.Visible = false;
@@ -253,6 +276,7 @@ public partial class ActivationMenu : CanvasLayer
             ResetMovementChoice();
             _movementSection.Visible = false;
             _advanceRunSection.Visible = false;
+            _chargeTargetSection.Visible = false;
             _actionsSection.Visible = false;
             _alreadyActivatedLabel.Visible = true;
             return;
@@ -278,14 +302,17 @@ public partial class ActivationMenu : CanvasLayer
             _activationStartFacing = model.Facing;
             _movementSection.Visible = true;
             _advanceRunSection.Visible = false;
+            _chargeTargetSection.Visible = false;
             _actionsSection.Visible = false;
             return;
         }
 
         _movementSection.Visible = false;
         _advanceRunSection.Visible = false;
+        _chargeTargetSection.Visible = false;
         _actionsSection.Visible = true;
         _rangedButton.Visible = unit.RangedWeaponRof > 0 && !_chargeMeleeOnly;
+        _rangedButton.Disabled = _chargeMeleeOnly;
 
         _ = LoadSpellsFor(unit);
     }
@@ -296,6 +323,8 @@ public partial class ActivationMenu : CanvasLayer
         _movementChosenModelId = null;
         _rangedToHitBonus = 0;
         _chargeMeleeOnly = false;
+        _chargeDamageBonusPending = false;
+        _awaitingChargeTarget = false;
         _board.ClearMovementAllowance();
     }
 
@@ -380,6 +409,86 @@ public partial class ActivationMenu : CanvasLayer
         RenderForSelection();
     }
 
+    private void BeginCharge()
+    {
+        var selectedId = _board.SelectedModelInstanceId;
+        if (!selectedId.HasValue)
+        {
+            return;
+        }
+
+        _actingModelId = selectedId.Value;
+        _chosenMovementAction = MovementActionType.Charge;
+        _awaitingChargeTarget = true;
+        _movementSection.Visible = false;
+        _chargeTargetSection.Visible = true;
+        _chargeTargetLabel.Text = "Click an enemy model to charge.";
+        _statusLabel.Text = string.Empty;
+    }
+
+    private void CancelChargeTargeting()
+    {
+        _chargeTargetSection.Visible = false;
+        ResetMovementChoice();
+        RenderForSelection();
+    }
+
+    private async Task TryExecuteCharge(Guid targetId)
+    {
+        if (targetId == _actingModelId ||
+            _board.GetParticipantForModel(targetId)?.Id == _board.GetParticipantForModel(_actingModelId)?.Id)
+        {
+            _statusLabel.Text = "Charge requires an enemy model. Pick another target or Cancel.";
+            return;
+        }
+
+        var attackerDetails = _board.GetModelDetails(_actingModelId);
+        var targetDetails = _board.GetModelDetails(targetId);
+        if (attackerDetails is null || targetDetails is null)
+        {
+            _statusLabel.Text = "Could not resolve attacker/target.";
+            return;
+        }
+
+        var (attackerModel, attackerUnit, _) = attackerDetails.Value;
+        var (targetModel, targetUnit, _) = targetDetails.Value;
+
+        var attackerPos = new Vector2((float)attackerModel.X, (float)attackerModel.Y);
+        var targetPos = new Vector2((float)targetModel.X, (float)targetModel.Y);
+        var attackerRadiusMm = (float)Units.BaseRadiusMm(attackerUnit.BaseSize);
+        var targetRadiusMm = (float)Units.BaseRadiusMm(targetUnit.BaseSize);
+
+        var otherModels = _board.GetOtherModelDetails(_actingModelId).Where(d => d.Model.Id != targetId).ToList();
+        var modelBlockers = otherModels.Select(d => new LosBlocker(
+            new Vector2((float)d.Model.X, (float)d.Model.Y),
+            (float)Units.BaseRadiusMm(d.Unit.BaseSize),
+            d.Unit.BaseSize));
+        var obstructions = otherModels.Select(d => new MovementValidator.Obstruction(
+            new Vector2((float)d.Model.X, (float)d.Model.Y),
+            (float)Units.BaseRadiusMm(d.Unit.BaseSize),
+            d.Model.Id));
+
+        var result = ChargeMath.Evaluate(
+            attackerPos, attackerRadiusMm, attackerUnit.MeleeWeaponRange, attackerUnit.Speed + 3,
+            targetPos, targetRadiusMm, targetUnit.BaseSize,
+            _board.Terrain, modelBlockers, obstructions);
+
+        if (!result.Legal)
+        {
+            _statusLabel.Text = $"{result.RejectionReason} Pick another target or Cancel.";
+            return;
+        }
+
+        _awaitingChargeTarget = false;
+        _chargeTargetSection.Visible = false;
+
+        await _board.MoveModelAsync(_actingModelId, result.Destination.X, result.Destination.Y, attackerModel.Facing);
+
+        _chargeDamageBonusPending = true;
+        _chargeMeleeOnly = true;
+        _board.SelectModel(_actingModelId);
+    }
+
     private async Task LoadSpellsFor(Dto.UnitDefinition unit)
     {
         try
@@ -394,6 +503,7 @@ public partial class ActivationMenu : CanvasLayer
         var hasSpells = _attackerSpells.Count > 0 && !_chargeMeleeOnly;
         _spellRow.Visible = hasSpells;
         _castSpellButton.Visible = hasSpells;
+        _castSpellButton.Disabled = _chargeMeleeOnly;
 
         _spellOption.Clear();
         foreach (var spell in _attackerSpells)
@@ -567,7 +677,8 @@ public partial class ActivationMenu : CanvasLayer
         var outcome = await CombatActionExecutor.ResolveAttackAsync(
             _apiSettings.Client, _board, attackerId, attackerModel, attackerUnit,
             targetId, targetModel, targetUnit, kind, _pendingSpell,
-            toHitBonus: kind == CombatActionExecutor.CombatActionKind.Ranged ? _rangedToHitBonus : 0);
+            toHitBonus: kind == CombatActionExecutor.CombatActionKind.Ranged ? _rangedToHitBonus : 0,
+            chargeDamageBonus: kind == CombatActionExecutor.CombatActionKind.Melee && _chargeDamageBonusPending);
 
         if (kind == CombatActionExecutor.CombatActionKind.Ranged)
         {

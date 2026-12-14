@@ -198,6 +198,7 @@ public partial class Board : Node2D
 
         foreach (var child in _models.GetChildren())
         {
+            _models.RemoveChild(child);
             child.QueueFree();
         }
 

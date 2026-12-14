@@ -72,6 +72,18 @@ text = "Continue"
 layout_mode = 2
 text = "Cancel"
 
+[node name="ChargeTargetSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+layout_mode = 2
+
+[node name="ChargeTargetLabel" type="Label" parent="Panel/VBoxContainer/ChargeTargetSection"]
+layout_mode = 2
+autowrap_mode = 3
+text = ""
+
+[node name="ChargeTargetCancelButton" type="Button" parent="Panel/VBoxContainer/ChargeTargetSection"]
+layout_mode = 2
+text = "Cancel"
+
 [node name="ActionsSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
 layout_mode = 2
 
