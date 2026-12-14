@@ -5,7 +5,7 @@ using WarmachineClient.Api.Dto;
 
 namespace WarmachineClient.Rules;
 
-public readonly record struct ChargeEvaluation(bool Legal, string? RejectionReason, Vector2 Destination);
+public readonly record struct ChargeEvaluation(bool Legal, string? RejectionReason, Vector2 Destination, bool BonusEligible);
 
 public static class ChargeMath
 {
@@ -18,12 +18,12 @@ public static class ChargeMath
         var edgeDistanceInches = Units.ToInches(Math.Max(0f, (targetPos - attackerPos).Length() - attackerRadiusMm - targetRadiusMm));
         if (edgeDistanceInches > chargeRangeInches + RangeCheck.ToleranceInches)
         {
-            return new ChargeEvaluation(false, "Out of charge range.", attackerPos);
+            return new ChargeEvaluation(false, "Out of charge range.", attackerPos, false);
         }
 
         if (!LineOfSight.FindClearSightLine(attackerPos, attackerRadiusMm, targetPos, targetBaseSize, terrain, losBlockers).HasLineOfSight)
         {
-            return new ChargeEvaluation(false, "No line of sight.", attackerPos);
+            return new ChargeEvaluation(false, "No line of sight.", attackerPos, false);
         }
 
         var centerDistanceMm = (targetPos - attackerPos).Length();
@@ -33,9 +33,10 @@ public static class ChargeMath
 
         if (!MovementValidator.IsMoveClear(attackerPos, destination, attackerRadiusMm, obstructions))
         {
-            return new ChargeEvaluation(false, "Path to target is blocked.", attackerPos);
+            return new ChargeEvaluation(false, "Path to target is blocked.", attackerPos, false);
         }
 
-        return new ChargeEvaluation(true, null, destination);
+        var bonusEligible = travelMm >= (float)Units.ToMm(3);
+        return new ChargeEvaluation(true, null, destination, bonusEligible);
     }
 }
