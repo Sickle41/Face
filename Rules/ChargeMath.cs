@@ -16,7 +16,7 @@ public static class ChargeMath
         IEnumerable<MovementValidator.Obstruction> obstructions)
     {
         var edgeDistanceInches = Units.ToInches(Math.Max(0f, (targetPos - attackerPos).Length() - attackerRadiusMm - targetRadiusMm));
-        if (edgeDistanceInches > chargeRangeInches)
+        if (edgeDistanceInches > chargeRangeInches + RangeCheck.ToleranceInches)
         {
             return new ChargeEvaluation(false, "Out of charge range.", attackerPos);
         }
