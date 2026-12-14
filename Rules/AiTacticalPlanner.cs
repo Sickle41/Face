@@ -21,7 +21,8 @@ public record AiDecision(
     Spell? Spell,
     bool IsCharge = false,
     bool IsAim = false,
-    bool ChargeGrantsBonus = false);
+    bool ChargeGrantsBonus = false,
+    bool IsRun = false);
 
 /// <summary>
 /// Decides one model's activation for an AI-controlled participant: who to attack (favoring the
@@ -61,6 +62,92 @@ public static class AiTacticalPlanner
             .Where(m => !m.Model.IsDestroyed && m.Model.Id != attackerModel.Id)
             .ToList();
 
+        // Unit classification (raw POW comparison): a melee weapon that out-POWs the ranged one (or no
+        // ranged weapon at all) means this model's whole activation is built around charging/closing
+        // distance; otherwise it's built around positioning at ranged weapon range.
+        return PrefersCharge(attackerUnit)
+            ? DecideMeleeFavoring(attackerUnit, livingEnemies, livingOthers, terrainList, attackerPos, attackerRadiusMm, options)
+            : DecideRangedFavoring(attackerModel, attackerUnit, livingEnemies, livingOthers, terrainList, attackerPos, attackerRadiusMm, moveRangeMm, options);
+    }
+
+    /// <summary>
+    /// A melee-favoring unit's activation: charge the best damage-capable enemy within charge range
+    /// (SPD+3) if any such charge is legal, otherwise Run toward the best damage-capable enemy and stop
+    /// ~4" short rather than closing all the way, so a charge next turn clears the 3" minimum travel
+    /// needed to earn the bonus damage die. Never falls back to the ranged weapon even if one exists -
+    /// this is a deliberate simplification of the spec, which describes the two classes as complete,
+    /// separate behaviors.
+    /// </summary>
+    private static AiDecision DecideMeleeFavoring(
+        UnitDefinition attackerUnit,
+        List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies,
+        List<(ModelInstance Model, UnitDefinition Unit)> livingOthers,
+        List<TerrainFeature> terrainList,
+        Vector2 attackerPos,
+        float attackerRadiusMm,
+        List<AttackOption> options)
+    {
+        var meleeOption = options.First(o => o.Kind == CombatActionExecutor.CombatActionKind.Melee);
+
+        var chargeCandidate = FindBestChargeTarget(
+            attackerPos, attackerRadiusMm, attackerUnit, meleeOption, livingEnemies, livingOthers, terrainList);
+
+        if (chargeCandidate is not null)
+        {
+            return new AiDecision(
+                chargeCandidate.Value.Destination,
+                chargeCandidate.Value.Target.Model.Id,
+                CombatActionExecutor.CombatActionKind.Melee,
+                null,
+                IsCharge: true,
+                ChargeGrantsBonus: chargeCandidate.Value.BonusEligible);
+        }
+
+        var target = FindBestDamageCapableTarget(livingEnemies, meleeOption);
+        if (target is null)
+        {
+            // No living enemy is damage-capable by melee at all - nothing productive to do.
+            return new AiDecision(null, null, null, null);
+        }
+
+        var targetModel = target.Value;
+        var targetPos = new Vector2((float)targetModel.Model.X, (float)targetModel.Model.Y);
+        var targetRadiusMm = (float)Units.BaseRadiusMm(targetModel.Unit.BaseSize);
+
+        const double standoffDistanceInches = 4.0;
+        var runRangeMm = (float)Units.ToMm(attackerUnit.Speed + 5);
+        var direction = targetPos - attackerPos;
+        var fullDistanceMm = direction.Length();
+        var desiredCenterDistanceMm = (float)Units.ToMm(standoffDistanceInches) + attackerRadiusMm + targetRadiusMm;
+        var travelMm = Math.Min(runRangeMm, Math.Max(0f, fullDistanceMm - desiredCenterDistanceMm));
+        var directionNormalized = direction.Normalized();
+
+        var obstructions = BuildObstructions(livingOthers, targetModel.Model.Id);
+        var destination = PickLeastThreatenedDestination(
+            attackerPos, attackerRadiusMm, directionNormalized, travelMm, livingEnemies, targetModel.Model.Id, obstructions);
+
+        var moveToPosition = travelMm > 0 ? destination : (Vector2?)null;
+
+        return new AiDecision(moveToPosition, targetModel.Model.Id, null, null, IsRun: true);
+    }
+
+    /// <summary>
+    /// A ranged-favoring unit's activation (interim implementation pending the ranged-kiting rewrite):
+    /// attack the best engageable-this-activation enemy if one exists (favoring Aim when already in
+    /// range and no movement is needed), otherwise try a last-resort charge within reach, otherwise just
+    /// close distance toward the best-value target for a future turn.
+    /// </summary>
+    private static AiDecision DecideRangedFavoring(
+        ModelInstance attackerModel,
+        UnitDefinition attackerUnit,
+        List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies,
+        List<(ModelInstance Model, UnitDefinition Unit)> livingOthers,
+        List<TerrainFeature> terrainList,
+        Vector2 attackerPos,
+        float attackerRadiusMm,
+        float moveRangeMm,
+        List<AttackOption> options)
+    {
         // An enemy engageable this activation (in range right now, or reachable by moving no further
         // than this model's full movement) always wins over a higher-value target that can't actually
         // be hit this turn - closing on a "juicier" but unreachable target wastes the whole activation.
@@ -139,38 +226,6 @@ public static class AiTacticalPlanner
             }
         }
 
-        // A unit whose melee weapon out-POWs its ranged weapon (or has none) prefers charging a target
-        // it would otherwise just advance into - the charge is strictly better (same destination, plus
-        // a bonus damage die) whenever it's legal. Charge legality is checked from the attacker's actual
-        // current position (as the real rules require declaring the charge before moving), which is
-        // stricter than the reachable-scan's "line of sight from the destination" check above, so this
-        // can still fail even though the plain-move engagement already succeeded.
-        if (bestReachableTarget is not null && bestReachableOption is not null &&
-            bestReachableOption.Value.Kind == CombatActionExecutor.CombatActionKind.Melee &&
-            bestReachableTravelMm > 0 &&
-            PrefersCharge(attackerUnit))
-        {
-            var chargeTarget = bestReachableTarget.Value;
-            var chargeTargetPos = new Vector2((float)chargeTarget.Model.X, (float)chargeTarget.Model.Y);
-            var chargeTargetRadiusMm = (float)Units.BaseRadiusMm(chargeTarget.Unit.BaseSize);
-
-            var chargeResult = ChargeMath.Evaluate(
-                attackerPos, attackerRadiusMm, attackerUnit.MeleeWeaponRange, attackerUnit.Speed + 3,
-                chargeTargetPos, chargeTargetRadiusMm, chargeTarget.Unit.BaseSize,
-                terrainList, BuildBlockers(livingOthers, chargeTarget.Model.Id), BuildObstructions(livingOthers, chargeTarget.Model.Id));
-
-            if (chargeResult.Legal)
-            {
-                return new AiDecision(
-                    chargeResult.Destination,
-                    chargeTarget.Model.Id,
-                    CombatActionExecutor.CombatActionKind.Melee,
-                    null,
-                    IsCharge: true,
-                    ChargeGrantsBonus: chargeResult.BonusEligible);
-            }
-        }
-
         if (bestReachableTarget is not null && bestReachableOption is not null)
         {
             // Already in range: attack without moving. Otherwise move exactly far enough to engage -
@@ -194,59 +249,21 @@ public static class AiTacticalPlanner
         }
 
         // Nothing engageable this activation via normal movement - try charging a target within reach
-        // (SPD+3) as a last resort before settling for the "just close distance" fallback below. Unlike
-        // the preference above, this applies regardless of weapon stats: doing something beats nothing.
+        // (SPD+3) as a last resort before settling for the "just close distance" fallback below. Applies
+        // regardless of weapon stats: doing something beats nothing.
+        var meleeOption = options.First(o => o.Kind == CombatActionExecutor.CombatActionKind.Melee);
+        var chargeCandidate = FindBestChargeTarget(
+            attackerPos, attackerRadiusMm, attackerUnit, meleeOption, livingEnemies, livingOthers, terrainList);
+
+        if (chargeCandidate is not null)
         {
-            var meleeOption = options.First(o => o.Kind == CombatActionExecutor.CombatActionKind.Melee);
-            (ModelInstance Model, UnitDefinition Unit)? bestChargeTarget = null;
-            var bestChargeScore = double.NegativeInfinity;
-            var bestChargeDestination = attackerPos;
-            var bestChargeBonusEligible = false;
-
-            foreach (var enemy in livingEnemies)
-            {
-                if (!CanEverDamage(meleeOption.Pow, enemy.Unit.Armor))
-                {
-                    continue;
-                }
-
-                var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
-                var targetRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
-
-                var chargeResult = ChargeMath.Evaluate(
-                    attackerPos, attackerRadiusMm, attackerUnit.MeleeWeaponRange, attackerUnit.Speed + 3,
-                    enemyPos, targetRadiusMm, enemy.Unit.BaseSize,
-                    terrainList, BuildBlockers(livingOthers, enemy.Model.Id), BuildObstructions(livingOthers, enemy.Model.Id));
-
-                if (!chargeResult.Legal)
-                {
-                    continue;
-                }
-
-                var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
-                var hitProb = HitProbability(meleeOption.ToHitStat, enemy.Unit.Defense);
-                var expectedDamage = hitProb * Math.Max(0, 7 + meleeOption.Pow - enemy.Unit.Armor);
-                var killScore = expectedDamage / effectiveHp;
-
-                if (killScore > bestChargeScore)
-                {
-                    bestChargeScore = killScore;
-                    bestChargeTarget = enemy;
-                    bestChargeDestination = chargeResult.Destination;
-                    bestChargeBonusEligible = chargeResult.BonusEligible;
-                }
-            }
-
-            if (bestChargeTarget is not null)
-            {
-                return new AiDecision(
-                    bestChargeDestination,
-                    bestChargeTarget.Value.Model.Id,
-                    CombatActionExecutor.CombatActionKind.Melee,
-                    null,
-                    IsCharge: true,
-                    ChargeGrantsBonus: bestChargeBonusEligible);
-            }
+            return new AiDecision(
+                chargeCandidate.Value.Destination,
+                chargeCandidate.Value.Target.Model.Id,
+                CombatActionExecutor.CombatActionKind.Melee,
+                null,
+                IsCharge: true,
+                ChargeGrantsBonus: chargeCandidate.Value.BonusEligible);
         }
 
         if (bestOverallTarget is null)
@@ -282,6 +299,94 @@ public static class AiTacticalPlanner
         return canAttackAfterMove
             ? new AiDecision(destination, target.Model.Id, chosenOption.Kind, chosenOption.Spell)
             : new AiDecision(destination, target.Model.Id, null, null);
+    }
+
+    private readonly record struct ChargeCandidate(
+        (ModelInstance Model, UnitDefinition Unit) Target, Vector2 Destination, bool BonusEligible);
+
+    /// <summary>
+    /// Scans all damage-capable living enemies for the best-by-killScore legal charge (range/LOS/path,
+    /// checked from the attacker's actual current position since a charge must be declared before
+    /// moving), using the melee option. Null if no enemy can be legally charged this activation.
+    /// </summary>
+    private static ChargeCandidate? FindBestChargeTarget(
+        Vector2 attackerPos,
+        float attackerRadiusMm,
+        UnitDefinition attackerUnit,
+        AttackOption meleeOption,
+        List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies,
+        List<(ModelInstance Model, UnitDefinition Unit)> livingOthers,
+        List<TerrainFeature> terrainList)
+    {
+        ChargeCandidate? best = null;
+        var bestScore = double.NegativeInfinity;
+
+        foreach (var enemy in livingEnemies)
+        {
+            if (!CanEverDamage(meleeOption.Pow, enemy.Unit.Armor))
+            {
+                continue;
+            }
+
+            var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
+            var targetRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
+
+            var chargeResult = ChargeMath.Evaluate(
+                attackerPos, attackerRadiusMm, attackerUnit.MeleeWeaponRange, attackerUnit.Speed + 3,
+                enemyPos, targetRadiusMm, enemy.Unit.BaseSize,
+                terrainList, BuildBlockers(livingOthers, enemy.Model.Id), BuildObstructions(livingOthers, enemy.Model.Id));
+
+            if (!chargeResult.Legal)
+            {
+                continue;
+            }
+
+            var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
+            var hitProb = HitProbability(meleeOption.ToHitStat, enemy.Unit.Defense);
+            var expectedDamage = hitProb * Math.Max(0, 7 + meleeOption.Pow - enemy.Unit.Armor);
+            var killScore = expectedDamage / effectiveHp;
+
+            if (killScore > bestScore)
+            {
+                bestScore = killScore;
+                best = new ChargeCandidate(enemy, chargeResult.Destination, chargeResult.BonusEligible);
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// The single best-by-killScore living enemy this option can ever damage (hard floor applied), with
+    /// no reachability/range consideration - used for positioning decisions where "which target to head
+    /// toward" needs an answer regardless of whether it's engageable this activation.
+    /// </summary>
+    private static (ModelInstance Model, UnitDefinition Unit)? FindBestDamageCapableTarget(
+        List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies, AttackOption option)
+    {
+        (ModelInstance Model, UnitDefinition Unit)? best = null;
+        var bestScore = double.NegativeInfinity;
+
+        foreach (var enemy in livingEnemies)
+        {
+            if (!CanEverDamage(option.Pow, enemy.Unit.Armor))
+            {
+                continue;
+            }
+
+            var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
+            var hitProb = HitProbability(option.ToHitStat, enemy.Unit.Defense);
+            var expectedDamage = hitProb * Math.Max(0, 7 + option.Pow - enemy.Unit.Armor);
+            var killScore = expectedDamage / effectiveHp;
+
+            if (killScore > bestScore)
+            {
+                bestScore = killScore;
+                best = enemy;
+            }
+        }
+
+        return best;
     }
 
     /// <summary>

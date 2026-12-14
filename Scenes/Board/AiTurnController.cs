@@ -101,7 +101,9 @@ public class AiTurnController
             await _board.MoveModelAsync(model.Id, destination.X, destination.Y, model.Facing);
             var moveDescription = decision.IsCharge
                 ? $"{attackerLabel} charges {targetLabel}."
-                : $"{attackerLabel} moves toward {targetLabel}.";
+                : decision.IsRun
+                    ? $"{attackerLabel} runs toward {targetLabel}."
+                    : $"{attackerLabel} moves toward {targetLabel}.";
             await LogAsync(model.Id, Dto.CombatLogEventType.Movement, moveDescription);
 
             var movedDetails = _board.GetModelDetails(model.Id);
@@ -115,7 +117,9 @@ public class AiTurnController
         {
             await CombatActionExecutor.MarkActivatedAsync(_client, model.Id);
             await _board.RefreshModels();
-            return $"{attackerLabel} moves toward {targetLabel} but can't yet reach them this activation.";
+            return decision.IsRun
+                ? $"{attackerLabel} runs toward {targetLabel}, forfeiting its combat action."
+                : $"{attackerLabel} moves toward {targetLabel} but can't yet reach them this activation.";
         }
 
         var targetDetails = _board.GetModelDetails(decision.TargetModelId.Value);
