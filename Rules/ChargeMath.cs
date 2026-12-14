@@ -1,0 +1,41 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using WarmachineClient.Api.Dto;
+
+namespace WarmachineClient.Rules;
+
+public readonly record struct ChargeEvaluation(bool Legal, string? RejectionReason, Vector2 Destination);
+
+public static class ChargeMath
+{
+    public static ChargeEvaluation Evaluate(
+        Vector2 attackerPos, float attackerRadiusMm, double meleeWeaponRangeInches, double chargeRangeInches,
+        Vector2 targetPos, float targetRadiusMm, BaseSize targetBaseSize,
+        IEnumerable<TerrainFeature> terrain, IEnumerable<LosBlocker> losBlockers,
+        IEnumerable<MovementValidator.Obstruction> obstructions)
+    {
+        var edgeDistanceInches = Units.ToInches(Math.Max(0f, (targetPos - attackerPos).Length() - attackerRadiusMm - targetRadiusMm));
+        if (edgeDistanceInches > chargeRangeInches)
+        {
+            return new ChargeEvaluation(false, "Out of charge range.", attackerPos);
+        }
+
+        if (!LineOfSight.FindClearSightLine(attackerPos, attackerRadiusMm, targetPos, targetBaseSize, terrain, losBlockers).HasLineOfSight)
+        {
+            return new ChargeEvaluation(false, "No line of sight.", attackerPos);
+        }
+
+        var centerDistanceMm = (targetPos - attackerPos).Length();
+        var desiredCenterDistanceMm = (float)Units.ToMm(meleeWeaponRangeInches) + attackerRadiusMm + targetRadiusMm;
+        var travelMm = Math.Max(0f, centerDistanceMm - desiredCenterDistanceMm);
+        var destination = attackerPos + (targetPos - attackerPos).Normalized() * travelMm;
+
+        if (!MovementValidator.IsMoveClear(attackerPos, destination, attackerRadiusMm, obstructions))
+        {
+            return new ChargeEvaluation(false, "Path to target is blocked.", attackerPos);
+        }
+
+        return new ChargeEvaluation(true, null, destination);
+    }
+}
