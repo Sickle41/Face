@@ -22,7 +22,8 @@ public record AiDecision(
     bool IsCharge = false,
     bool IsAim = false,
     bool ChargeGrantsBonus = false,
-    bool IsRun = false);
+    bool IsRun = false,
+    bool IsRetreating = false);
 
 /// <summary>
 /// Decides one model's activation for an AI-controlled participant: who to attack (favoring the
@@ -67,7 +68,7 @@ public static class AiTacticalPlanner
         // distance; otherwise it's built around positioning at ranged weapon range.
         return PrefersCharge(attackerUnit)
             ? DecideMeleeFavoring(attackerUnit, livingEnemies, livingOthers, terrainList, attackerPos, attackerRadiusMm, options)
-            : DecideRangedFavoring(attackerModel, attackerUnit, livingEnemies, livingOthers, terrainList, attackerPos, attackerRadiusMm, moveRangeMm, options);
+            : DecideRangedFavoring(attackerUnit, livingEnemies, livingOthers, terrainList, attackerPos, attackerRadiusMm, moveRangeMm, options);
     }
 
     /// <summary>
@@ -132,13 +133,15 @@ public static class AiTacticalPlanner
     }
 
     /// <summary>
-    /// A ranged-favoring unit's activation (interim implementation pending the ranged-kiting rewrite):
-    /// attack the best engageable-this-activation enemy if one exists (favoring Aim when already in
-    /// range and no movement is needed), otherwise try a last-resort charge within reach, otherwise just
-    /// close distance toward the best-value target for a future turn.
+    /// A ranged-favoring unit's activation: if currently within any enemy's charge range, retreat away
+    /// from the nearest such threat first (safety overrides normal positioning for the whole activation).
+    /// Otherwise position at the *maximum effective range* of the ranged weapon rather than just
+    /// "somewhere in range" - Aim in place if already there, Advance into range if that reaches it, Run
+    /// (forfeiting the attack) if Advance alone can't, or Run as far as possible if even Run can't reach.
+    /// Never falls back to the melee weapon even if one exists, mirroring the melee-favoring side's
+    /// equivalent simplification.
     /// </summary>
     private static AiDecision DecideRangedFavoring(
-        ModelInstance attackerModel,
         UnitDefinition attackerUnit,
         List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies,
         List<(ModelInstance Model, UnitDefinition Unit)> livingOthers,
@@ -148,157 +151,198 @@ public static class AiTacticalPlanner
         float moveRangeMm,
         List<AttackOption> options)
     {
-        // An enemy engageable this activation (in range right now, or reachable by moving no further
-        // than this model's full movement) always wins over a higher-value target that can't actually
-        // be hit this turn - closing on a "juicier" but unreachable target wastes the whole activation.
-        AttackOption? bestReachableOption = null;
-        (ModelInstance Model, UnitDefinition Unit)? bestReachableTarget = null;
-        var bestReachableScore = double.NegativeInfinity;
-        var bestReachableTravelMm = 0f;
-        var bestReachableDestination = attackerPos;
+        var rangedOption = options.First(o => o.Kind == CombatActionExecutor.CombatActionKind.Ranged);
 
-        // Fallback when nothing is engageable this activation: close distance toward the best-value
-        // target for a future turn.
-        (ModelInstance Model, UnitDefinition Unit)? bestOverallTarget = null;
-        AttackOption? bestOverallOption = null;
-        var bestOverallScore = double.NegativeInfinity;
-        var bestOverallDistance = double.MaxValue;
-
+        // Retreat check first, before any normal positioning: safety overrides optimal range for this
+        // activation whenever the attacker is currently within an enemy's charge reach.
+        (ModelInstance Model, UnitDefinition Unit)? nearestThreat = null;
+        var nearestThreatDistanceMm = float.MaxValue;
         foreach (var enemy in livingEnemies)
         {
-            var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
-            var centerDistanceMm = (enemyPos - attackerPos).Length();
-            var targetRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
-            var edgeDistanceInches = RangeCheck.DistanceInInches(attackerModel, attackerUnit, enemy.Model, enemy.Unit);
-            var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
-            var blockersForEnemy = BuildBlockers(livingOthers, enemy.Model.Id);
-            var obstructionsForEnemy = BuildObstructions(livingOthers, enemy.Model.Id);
-
-            foreach (var option in options)
+            if (!IsThreatenedByCharge(attackerPos, attackerRadiusMm, enemy))
             {
-                if (!CanEverDamage(option.Pow, enemy.Unit.Armor))
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                var hitProb = HitProbability(option.ToHitStat, enemy.Unit.Defense);
-                var expectedDamage = hitProb * Math.Max(0, 7 + option.Pow - enemy.Unit.Armor);
-                var killScore = expectedDamage / effectiveHp;
-
-                if (killScore > bestOverallScore ||
-                    (Math.Abs(killScore - bestOverallScore) < 0.0001 && edgeDistanceInches < bestOverallDistance))
-                {
-                    bestOverallScore = killScore;
-                    bestOverallTarget = enemy;
-                    bestOverallOption = option;
-                    bestOverallDistance = edgeDistanceInches;
-                }
-
-                var desiredCenterDistanceMm = (float)Units.ToMm(option.RangeInches) + attackerRadiusMm + targetRadiusMm;
-                var travelNeededMm = Math.Max(0, centerDistanceMm - desiredCenterDistanceMm);
-
-                if (travelNeededMm > moveRangeMm)
-                {
-                    continue;
-                }
-
-                var directionToEnemy = centerDistanceMm > 0.0001f ? (enemyPos - attackerPos) / centerDistanceMm : Vector2.Zero;
-                var projectedPosition = attackerPos + directionToEnemy * travelNeededMm;
-
-                if (!MovementValidator.IsMoveClear(attackerPos, projectedPosition, attackerRadiusMm, obstructionsForEnemy))
-                {
-                    continue;
-                }
-
-                if (!LineOfSight.FindClearSightLine(projectedPosition, attackerRadiusMm, enemyPos, enemy.Unit.BaseSize, terrainList, blockersForEnemy).HasLineOfSight)
-                {
-                    continue;
-                }
-
-                if (killScore > bestReachableScore)
-                {
-                    bestReachableScore = killScore;
-                    bestReachableOption = option;
-                    bestReachableTarget = enemy;
-                    bestReachableTravelMm = travelNeededMm;
-                    bestReachableDestination = projectedPosition;
-                }
+            var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
+            var distanceMm = (enemyPos - attackerPos).Length();
+            if (distanceMm < nearestThreatDistanceMm)
+            {
+                nearestThreatDistanceMm = distanceMm;
+                nearestThreat = enemy;
             }
         }
 
-        if (bestReachableTarget is not null && bestReachableOption is not null)
+        if (nearestThreat is not null)
         {
-            // Already in range: attack without moving. Otherwise move exactly far enough to engage -
-            // once an attack this activation is guaranteed, there's no reason to hold back any of the
-            // required approach for safety, unlike the "just closing distance" fallback below.
-            var moveToPosition = bestReachableTravelMm > 0 ? bestReachableDestination : (Vector2?)null;
-
-            // Ranged already won out over melee by expected damage (that's how it became the best
-            // reachable option) - if no movement is needed to use it, forfeiting the move for Aim's +2
-            // only adds more expected damage on top, for free. Aim is incompatible with moving at all,
-            // so this never applies when travel is required to reach range.
-            var isAim = bestReachableOption.Value.Kind == CombatActionExecutor.CombatActionKind.Ranged &&
-                        bestReachableTravelMm <= 0f;
-
-            return new AiDecision(
-                moveToPosition,
-                bestReachableTarget.Value.Model.Id,
-                bestReachableOption.Value.Kind,
-                bestReachableOption.Value.Spell,
-                IsAim: isAim);
+            return RetreatFromThreat(
+                livingEnemies, livingOthers, terrainList, attackerPos, attackerRadiusMm, moveRangeMm,
+                rangedOption, nearestThreat.Value);
         }
 
-        // Nothing engageable this activation via normal movement - try charging a target within reach
-        // (SPD+3) as a last resort before settling for the "just close distance" fallback below. Applies
-        // regardless of weapon stats: doing something beats nothing.
-        var meleeOption = options.First(o => o.Kind == CombatActionExecutor.CombatActionKind.Melee);
-        var chargeCandidate = FindBestChargeTarget(
-            attackerPos, attackerRadiusMm, attackerUnit, meleeOption, livingEnemies, livingOthers, terrainList);
-
-        if (chargeCandidate is not null)
+        var runRangeMm = (float)Units.ToMm(attackerUnit.Speed + 5);
+        var rankedTargets = RankDamageCapableTargets(livingEnemies, rangedOption);
+        if (rankedTargets.Count == 0)
         {
-            return new AiDecision(
-                chargeCandidate.Value.Destination,
-                chargeCandidate.Value.Target.Model.Id,
-                CombatActionExecutor.CombatActionKind.Melee,
-                null,
-                IsCharge: true,
-                ChargeGrantsBonus: chargeCandidate.Value.BonusEligible);
-        }
-
-        if (bestOverallTarget is null)
-        {
-            // Every living enemy is unhurtable by every weapon this unit has (even a max roll can't
-            // exceed their Armor) - nothing productive to do, so hold position rather than "attacking"
-            // something with zero chance of ever landing damage.
+            // No living enemy is damage-capable by this weapon at all - nothing productive to do.
             return new AiDecision(null, null, null, null);
         }
 
-        var target = bestOverallTarget!.Value;
-        var chosenOption = bestOverallOption!.Value;
-        var targetPos = new Vector2((float)target.Model.X, (float)target.Model.Y);
-        var targetRadiusMmForFallback = (float)Units.BaseRadiusMm(target.Unit.BaseSize);
+        foreach (var targetModel in rankedTargets)
+        {
+            var targetPos = new Vector2((float)targetModel.Model.X, (float)targetModel.Model.Y);
+            var targetRadiusMm = (float)Units.BaseRadiusMm(targetModel.Unit.BaseSize);
+            var blockers = BuildBlockers(livingOthers, targetModel.Model.Id);
+            var obstructions = BuildObstructions(livingOthers, targetModel.Model.Id);
 
-        var direction = targetPos - attackerPos;
-        var fullDistanceMm = direction.Length();
-        var desiredFallbackCenterDistanceMm = (float)Units.ToMm(chosenOption.RangeInches) + attackerRadiusMm + targetRadiusMmForFallback;
-        var travelDistanceMm = Math.Min(moveRangeMm, Math.Max(0, fullDistanceMm - desiredFallbackCenterDistanceMm));
-        var directionNormalized = direction.Normalized();
+            var currentEdgeDistanceInches = Units.ToInches(Math.Max(0f, (targetPos - attackerPos).Length() - attackerRadiusMm - targetRadiusMm));
+            var hasLineOfSightNow = LineOfSight.FindClearSightLine(attackerPos, attackerRadiusMm, targetPos, targetModel.Unit.BaseSize, terrainList, blockers).HasLineOfSight;
+            if (currentEdgeDistanceInches <= rangedOption.RangeInches + RangeCheck.ToleranceInches && hasLineOfSightNow)
+            {
+                // Already at effective range with a clear shot - stay put and Aim for the free +2 to-hit.
+                return new AiDecision(null, targetModel.Model.Id, CombatActionExecutor.CombatActionKind.Ranged, rangedOption.Spell, IsAim: true);
+            }
 
-        var fallbackObstructions = BuildObstructions(livingOthers, target.Model.Id);
-        var destination = PickLeastThreatenedDestination(
-            attackerPos, attackerRadiusMm, directionNormalized, travelDistanceMm, livingEnemies, target.Model.Id,
+            // Not in range (or blocked) yet - look for the farthest reachable position, up to the full Run
+            // budget, that's both within weapon range and has a clear shot. A nearer position can clear
+            // line of sight that the nominally "ideal" farthest one can't (e.g. blocking terrain).
+            var position = FindClearRangedPosition(
+                attackerPos, attackerRadiusMm, targetPos, targetRadiusMm, targetModel.Unit.BaseSize,
+                rangedOption.RangeInches, runRangeMm, terrainList, blockers, obstructions, out var travelMm);
+
+            if (position is null)
+            {
+                // This target can't be engaged at all this activation even with full movement - try the
+                // next best target rather than giving up outright on a closer but blocked one.
+                continue;
+            }
+
+            var moveToPosition = travelMm > 0.01f ? position : (Vector2?)null;
+
+            return travelMm <= moveRangeMm
+                ? new AiDecision(moveToPosition, targetModel.Model.Id, CombatActionExecutor.CombatActionKind.Ranged, rangedOption.Spell)
+                : new AiDecision(moveToPosition, targetModel.Model.Id, null, null, IsRun: true);
+        }
+
+        // No living enemy can be engaged at all this activation, even partially - close distance toward
+        // the best-value target for a future turn, same spirit as the other "do something" fallbacks.
+        var fallbackTarget = rankedTargets[0];
+        var fallbackTargetPos = new Vector2((float)fallbackTarget.Model.X, (float)fallbackTarget.Model.Y);
+        var fallbackTargetRadiusMm = (float)Units.BaseRadiusMm(fallbackTarget.Unit.BaseSize);
+        var fallbackDirection = fallbackTargetPos - attackerPos;
+        var fallbackFullDistanceMm = fallbackDirection.Length();
+        var fallbackDesiredCenterDistanceMm = (float)Units.ToMm(rangedOption.RangeInches) + attackerRadiusMm + fallbackTargetRadiusMm;
+        var fallbackTravelMm = Math.Min(moveRangeMm, Math.Max(0f, fallbackFullDistanceMm - fallbackDesiredCenterDistanceMm));
+        var fallbackDirectionNormalized = fallbackDirection.Normalized();
+        var fallbackObstructions = BuildObstructions(livingOthers, fallbackTarget.Model.Id);
+        var fallbackDestination = PickLeastThreatenedDestination(
+            attackerPos, attackerRadiusMm, fallbackDirectionNormalized, fallbackTravelMm, livingEnemies, fallbackTarget.Model.Id,
             fallbackObstructions);
+        var fallbackMoveToPosition = fallbackTravelMm > 0f ? fallbackDestination : (Vector2?)null;
 
-        var finalCenterDistanceMm = (targetPos - destination).Length();
-        var finalEdgeDistanceInches = Units.ToInches(Math.Max(0, finalCenterDistanceMm - attackerRadiusMm - targetRadiusMmForFallback));
-        var fallbackBlockers = BuildBlockers(livingOthers, target.Model.Id);
-        var canAttackAfterMove = finalEdgeDistanceInches <= chosenOption.RangeInches &&
-                                  LineOfSight.FindClearSightLine(destination, attackerRadiusMm, targetPos, target.Unit.BaseSize, terrainList, fallbackBlockers).HasLineOfSight;
+        return new AiDecision(fallbackMoveToPosition, fallbackTarget.Model.Id, null, null);
+    }
 
-        return canAttackAfterMove
-            ? new AiDecision(destination, target.Model.Id, chosenOption.Kind, chosenOption.Spell)
-            : new AiDecision(destination, target.Model.Id, null, null);
+    /// <summary>
+    /// Finds the farthest reachable position (up to <paramref name="maxTravelMm"/>) that is both within
+    /// weapon range and has clear line of sight to the target, sampling from the "ideal" max-effective-
+    /// range stopping point progressively closer. A nearer position can clear line of sight that a
+    /// farther, nominally safer one can't (e.g. standing inside blocking terrain) - still straight-line
+    /// only, so this doesn't route around terrain, only tries closer points along the same approach line.
+    /// Returns null if no such position exists within the budget.
+    /// </summary>
+    private static Vector2? FindClearRangedPosition(
+        Vector2 attackerPos, float attackerRadiusMm, Vector2 targetPos, float targetRadiusMm, BaseSize targetBaseSize,
+        double rangeInches, float maxTravelMm,
+        List<TerrainFeature> terrainList, List<LosBlocker> blockers, List<MovementValidator.Obstruction> obstructions,
+        out float travelMm)
+    {
+        var fullDistanceMm = (targetPos - attackerPos).Length();
+        var directionNormalized = fullDistanceMm > 0.0001f ? (targetPos - attackerPos) / fullDistanceMm : Vector2.Zero;
+        var desiredCenterDistanceMm = (float)Units.ToMm(rangeInches) + attackerRadiusMm + targetRadiusMm;
+        var idealTravelMm = Math.Min(maxTravelMm, Math.Max(0f, fullDistanceMm - desiredCenterDistanceMm));
+
+        const int sampleCount = 10;
+        for (var i = 0; i <= sampleCount; i++)
+        {
+            var fraction = i / (float)sampleCount;
+            var candidateTravelMm = idealTravelMm + (maxTravelMm - idealTravelMm) * fraction;
+            var candidate = attackerPos + directionNormalized * candidateTravelMm;
+
+            if (candidateTravelMm > 0f && !MovementValidator.IsMoveClear(attackerPos, candidate, attackerRadiusMm, obstructions))
+            {
+                continue; // hard-blocked by another model's base partway along the approach
+            }
+
+            if (!LineOfSight.FindClearSightLine(candidate, attackerRadiusMm, targetPos, targetBaseSize, terrainList, blockers).HasLineOfSight)
+            {
+                continue;
+            }
+
+            travelMm = candidateTravelMm;
+            return candidate;
+        }
+
+        travelMm = 0f;
+        return null;
+    }
+
+    /// <summary>
+    /// Moves directly away from <paramref name="threat"/> up to the Advance budget (not Run - the combat
+    /// action is still needed this turn), then attacks the best damage-capable ranged target only if the
+    /// retreat happens to leave it in range with clear line of sight.
+    /// </summary>
+    private static AiDecision RetreatFromThreat(
+        List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies,
+        List<(ModelInstance Model, UnitDefinition Unit)> livingOthers,
+        List<TerrainFeature> terrainList,
+        Vector2 attackerPos,
+        float attackerRadiusMm,
+        float moveRangeMm,
+        AttackOption rangedOption,
+        (ModelInstance Model, UnitDefinition Unit) threat)
+    {
+        var threatPos = new Vector2((float)threat.Model.X, (float)threat.Model.Y);
+        var fleeDirectionNormalized = (attackerPos - threatPos).Normalized();
+        var fleeObstructions = BuildObstructions(livingOthers, Guid.Empty);
+        var fleeDestination = PickLeastThreatenedDestination(
+            attackerPos, attackerRadiusMm, fleeDirectionNormalized, moveRangeMm, livingEnemies, Guid.Empty, fleeObstructions);
+        var moveToPosition = (fleeDestination - attackerPos).Length() > 0.01f ? fleeDestination : (Vector2?)null;
+
+        var rangedTarget = FindBestDamageCapableTarget(livingEnemies, rangedOption);
+        if (rangedTarget is null)
+        {
+            // Nothing this weapon can ever damage, but fleeing the charge threat is still worthwhile -
+            // orient the decision around the threat itself (TargetModelId must be set for the move to
+            // actually execute), with no attack this activation.
+            return new AiDecision(moveToPosition, threat.Model.Id, null, null, IsRetreating: true);
+        }
+
+        var targetModel = rangedTarget.Value;
+        var targetPos = new Vector2((float)targetModel.Model.X, (float)targetModel.Model.Y);
+        var targetRadiusMm = (float)Units.BaseRadiusMm(targetModel.Unit.BaseSize);
+        var edgeDistanceInches = Units.ToInches(Math.Max(0f, (targetPos - fleeDestination).Length() - attackerRadiusMm - targetRadiusMm));
+        var blockers = BuildBlockers(livingOthers, targetModel.Model.Id);
+        var hasLineOfSight = LineOfSight.FindClearSightLine(fleeDestination, attackerRadiusMm, targetPos, targetModel.Unit.BaseSize, terrainList, blockers).HasLineOfSight;
+        var canAttack = edgeDistanceInches <= rangedOption.RangeInches + RangeCheck.ToleranceInches && hasLineOfSight;
+
+        return canAttack
+            ? new AiDecision(moveToPosition, targetModel.Model.Id, CombatActionExecutor.CombatActionKind.Ranged, rangedOption.Spell, IsRetreating: true)
+            : new AiDecision(moveToPosition, targetModel.Model.Id, null, null, IsRetreating: true);
+    }
+
+    /// <summary>
+    /// Pure edge-distance check for whether this enemy could charge the attacker from its current,
+    /// unmoved position (the enemy's own SPD+3) - a simplification over full LOS/path-legal charge
+    /// checking, used only to assess retreat threat, mirroring the existing CountThreats approximation.
+    /// </summary>
+    private static bool IsThreatenedByCharge(
+        Vector2 attackerPos, float attackerRadiusMm, (ModelInstance Model, UnitDefinition Unit) enemy)
+    {
+        var enemyPos = new Vector2((float)enemy.Model.X, (float)enemy.Model.Y);
+        var enemyRadiusMm = (float)Units.BaseRadiusMm(enemy.Unit.BaseSize);
+        var edgeDistanceInches = Units.ToInches(Math.Max(0f, (enemyPos - attackerPos).Length() - attackerRadiusMm - enemyRadiusMm));
+        return edgeDistanceInches <= enemy.Unit.Speed + 3;
     }
 
     private readonly record struct ChargeCandidate(
@@ -341,10 +385,7 @@ public static class AiTacticalPlanner
                 continue;
             }
 
-            var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
-            var hitProb = HitProbability(meleeOption.ToHitStat, enemy.Unit.Defense);
-            var expectedDamage = hitProb * Math.Max(0, 7 + meleeOption.Pow - enemy.Unit.Armor);
-            var killScore = expectedDamage / effectiveHp;
+            var killScore = ComputeKillScore(enemy, meleeOption);
 
             if (killScore > bestScore)
             {
@@ -364,29 +405,30 @@ public static class AiTacticalPlanner
     private static (ModelInstance Model, UnitDefinition Unit)? FindBestDamageCapableTarget(
         List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies, AttackOption option)
     {
-        (ModelInstance Model, UnitDefinition Unit)? best = null;
-        var bestScore = double.NegativeInfinity;
+        var ranked = RankDamageCapableTargets(livingEnemies, option);
+        return ranked.Count > 0 ? ranked[0] : null;
+    }
 
-        foreach (var enemy in livingEnemies)
-        {
-            if (!CanEverDamage(option.Pow, enemy.Unit.Armor))
-            {
-                continue;
-            }
+    /// <summary>
+    /// All living enemies this option can ever damage (hard floor applied), best-by-killScore first - used
+    /// where the AI needs to try progressively less-valuable targets if the best one turns out to be
+    /// unengageable this activation (e.g. blocked line of sight).
+    /// </summary>
+    private static List<(ModelInstance Model, UnitDefinition Unit)> RankDamageCapableTargets(
+        List<(ModelInstance Model, UnitDefinition Unit)> livingEnemies, AttackOption option)
+    {
+        return livingEnemies
+            .Where(e => CanEverDamage(option.Pow, e.Unit.Armor))
+            .OrderByDescending(e => ComputeKillScore(e, option))
+            .ToList();
+    }
 
-            var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
-            var hitProb = HitProbability(option.ToHitStat, enemy.Unit.Defense);
-            var expectedDamage = hitProb * Math.Max(0, 7 + option.Pow - enemy.Unit.Armor);
-            var killScore = expectedDamage / effectiveHp;
-
-            if (killScore > bestScore)
-            {
-                bestScore = killScore;
-                best = enemy;
-            }
-        }
-
-        return best;
+    private static double ComputeKillScore((ModelInstance Model, UnitDefinition Unit) enemy, AttackOption option)
+    {
+        var effectiveHp = EffectiveRemainingHp(enemy.Model, enemy.Unit);
+        var hitProb = HitProbability(option.ToHitStat, enemy.Unit.Defense);
+        var expectedDamage = hitProb * Math.Max(0, 7 + option.Pow - enemy.Unit.Armor);
+        return expectedDamage / effectiveHp;
     }
 
     /// <summary>

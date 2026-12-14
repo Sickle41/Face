@@ -99,11 +99,13 @@ public class AiTurnController
         if (decision.MoveToPosition is Vector2 destination)
         {
             await _board.MoveModelAsync(model.Id, destination.X, destination.Y, model.Facing);
-            var moveDescription = decision.IsCharge
-                ? $"{attackerLabel} charges {targetLabel}."
-                : decision.IsRun
-                    ? $"{attackerLabel} runs toward {targetLabel}."
-                    : $"{attackerLabel} moves toward {targetLabel}.";
+            var moveDescription = decision.IsRetreating
+                ? $"{attackerLabel} retreats from danger."
+                : decision.IsCharge
+                    ? $"{attackerLabel} charges {targetLabel}."
+                    : decision.IsRun
+                        ? $"{attackerLabel} runs toward {targetLabel}."
+                        : $"{attackerLabel} moves toward {targetLabel}.";
             await LogAsync(model.Id, Dto.CombatLogEventType.Movement, moveDescription);
 
             var movedDetails = _board.GetModelDetails(model.Id);
@@ -117,9 +119,11 @@ public class AiTurnController
         {
             await CombatActionExecutor.MarkActivatedAsync(_client, model.Id);
             await _board.RefreshModels();
-            return decision.IsRun
-                ? $"{attackerLabel} runs toward {targetLabel}, forfeiting its combat action."
-                : $"{attackerLabel} moves toward {targetLabel} but can't yet reach them this activation.";
+            return decision.IsRetreating
+                ? $"{attackerLabel} retreats from danger but can't find a shot."
+                : decision.IsRun
+                    ? $"{attackerLabel} runs toward {targetLabel}, forfeiting its combat action."
+                    : $"{attackerLabel} moves toward {targetLabel} but can't yet reach them this activation.";
         }
 
         var targetDetails = _board.GetModelDetails(decision.TargetModelId.Value);
@@ -139,7 +143,11 @@ public class AiTurnController
             toHitBonus: decision.IsAim ? 2 : 0,
             chargeDamageBonus: decision.ChargeGrantsBonus);
 
-        var attackVerb = decision.IsAim ? "aims and attacks" : "attacks";
+        var attackVerb = decision.IsAim
+            ? "aims and attacks"
+            : decision.IsRetreating
+                ? "retreats and attacks"
+                : "attacks";
 
         if (!outcome.Resolved)
         {
