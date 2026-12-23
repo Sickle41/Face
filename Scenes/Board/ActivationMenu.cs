@@ -687,6 +687,7 @@ public partial class ActivationMenu : CanvasLayer
 
         if (!outcome.Resolved)
         {
+            RenderForSelection();
             _statusLabel.Text = outcome.BlockedReason;
             return;
         }
@@ -748,17 +749,21 @@ public partial class ActivationMenu : CanvasLayer
 
             if (outcome.NoOpenColumns)
             {
+                _pendingTargetModel = null;
+                _pendingTargetUnit = null;
+                _pendingInflictsKnockdown = false;
+                RenderForSelection();
                 _statusLabel.Text = "All systems already destroyed.";
                 return;
             }
 
-            _statusLabel.Text = $"Rolled column: {outcome.ColumnName} " +
-                                 $"({outcome.BoxesFilled}/{outcome.TotalBoxes})" +
-                                 (outcome.AllDestroyed ? " - DESTROYED" : string.Empty);
-
             _pendingTargetModel = null;
             _pendingTargetUnit = null;
             _pendingInflictsKnockdown = false;
+            RenderForSelection();
+            _statusLabel.Text = $"Rolled column: {outcome.ColumnName} " +
+                                 $"({outcome.BoxesFilled}/{outcome.TotalBoxes})" +
+                                 (outcome.AllDestroyed ? " - DESTROYED" : string.Empty);
         }
         finally
         {

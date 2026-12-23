@@ -148,6 +148,13 @@ public static class Geometry
                center.Y + radius <= rectCenter.Y + halfHeight;
     }
 
+    public static bool IsPointInCircle(Vector2 point, Vector2 center, float radius) =>
+        (point - center).LengthSquared() <= radius * radius;
+
+    public static bool IsPointInRect(Vector2 point, Vector2 center, float halfWidth, float halfHeight) =>
+        point.X >= center.X - halfWidth && point.X <= center.X + halfWidth &&
+        point.Y >= center.Y - halfHeight && point.Y <= center.Y + halfHeight;
+
     private static bool IsPointInRect(Vector2 p, Vector2 topLeft, Vector2 bottomRight) =>
         p.X >= topLeft.X && p.X <= bottomRight.X && p.Y >= topLeft.Y && p.Y <= bottomRight.Y;
 
