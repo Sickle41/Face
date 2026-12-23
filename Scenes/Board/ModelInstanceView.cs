@@ -111,10 +111,13 @@ public partial class ModelInstanceView : Node2D
         {
             case InputEventMouseMotion:
                 var candidateWorld = GetGlobalMousePosition() / Board.PixelsPerUnit;
+                var effectiveBudgetMm = _board is null
+                    ? _dragMaxDistanceMm
+                    : TerrainEffects.GetEffectiveMovementBudgetMm(_dragStartWorldPos, candidateWorld, _dragMaxDistanceMm, _radius, _board.Terrain);
                 var offset = candidateWorld - _dragStartWorldPos;
-                if (offset.Length() > _dragMaxDistanceMm)
+                if (offset.Length() > effectiveBudgetMm)
                 {
-                    candidateWorld = _dragStartWorldPos + offset.Normalized() * _dragMaxDistanceMm;
+                    candidateWorld = _dragStartWorldPos + offset.Normalized() * effectiveBudgetMm;
                 }
 
                 GlobalPosition = candidateWorld * Board.PixelsPerUnit;
@@ -154,8 +157,11 @@ public partial class ModelInstanceView : Node2D
         }
 
         var worldPos = GlobalPosition / Board.PixelsPerUnit;
+        var effectiveBudgetMm = _board is null
+            ? _dragMaxDistanceMm
+            : TerrainEffects.GetEffectiveMovementBudgetMm(_dragStartWorldPos, worldPos, _dragMaxDistanceMm, _radius, _board.Terrain);
 
-        if ((worldPos - _dragStartWorldPos).Length() > _dragMaxDistanceMm)
+        if ((worldPos - _dragStartWorldPos).Length() > effectiveBudgetMm)
         {
             GD.Print($"Rejected move for {_model.Id}: exceeds movement allowance.");
             Position = new Vector2((float)_model.X, (float)_model.Y) * Board.PixelsPerUnit;
