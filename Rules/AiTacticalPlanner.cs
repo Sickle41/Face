@@ -120,8 +120,11 @@ public static class AiTacticalPlanner
         var direction = targetPos - attackerPos;
         var fullDistanceMm = direction.Length();
         var desiredCenterDistanceMm = (float)Units.ToMm(standoffDistanceInches) + attackerRadiusMm + targetRadiusMm;
-        var travelMm = Math.Min(runRangeMm, Math.Max(0f, fullDistanceMm - desiredCenterDistanceMm));
         var directionNormalized = direction.Normalized();
+        var naturalTravelMm = Math.Max(0f, fullDistanceMm - desiredCenterDistanceMm);
+        var naturalDestination = attackerPos + directionNormalized * naturalTravelMm;
+        var effectiveRunRangeMm = TerrainEffects.GetEffectiveMovementBudgetMm(attackerPos, naturalDestination, runRangeMm, attackerRadiusMm, terrainList);
+        var travelMm = Math.Min(effectiveRunRangeMm, naturalTravelMm);
 
         var obstructions = BuildObstructions(livingOthers, targetModel.Model.Id);
         var destination = PickLeastThreatenedDestination(
@@ -206,9 +209,17 @@ public static class AiTacticalPlanner
             // Not in range (or blocked) yet - look for the farthest reachable position, up to the full Run
             // budget, that's both within weapon range and has a clear shot. A nearer position can clear
             // line of sight that the nominally "ideal" farthest one can't (e.g. blocking terrain).
+            var directionNormalized = currentEdgeDistanceInches > 0.0001
+                ? (targetPos - attackerPos).Normalized()
+                : Vector2.Zero;
+            var desiredCenterDistanceMm = (float)Units.ToMm(rangedOption.RangeInches) + attackerRadiusMm + targetRadiusMm;
+            var idealTravelMm = Math.Max(0f, (targetPos - attackerPos).Length() - desiredCenterDistanceMm);
+            var idealDestination = attackerPos + directionNormalized * idealTravelMm;
+            var effectiveRunRangeMm = TerrainEffects.GetEffectiveMovementBudgetMm(attackerPos, idealDestination, runRangeMm, attackerRadiusMm, terrainList);
+
             var position = FindClearRangedPosition(
                 attackerPos, attackerRadiusMm, targetPos, targetRadiusMm, targetModel.Unit.BaseSize,
-                rangedOption.RangeInches, runRangeMm, terrainList, blockers, obstructions, out var travelMm);
+                rangedOption.RangeInches, effectiveRunRangeMm, terrainList, blockers, obstructions, out var travelMm);
 
             if (position is null)
             {
@@ -218,8 +229,9 @@ public static class AiTacticalPlanner
             }
 
             var moveToPosition = travelMm > 0.01f ? position : (Vector2?)null;
+            var effectiveMoveRangeMm = TerrainEffects.GetEffectiveMovementBudgetMm(attackerPos, position.Value, moveRangeMm, attackerRadiusMm, terrainList);
 
-            return travelMm <= moveRangeMm
+            return travelMm <= effectiveMoveRangeMm
                 ? new AiDecision(moveToPosition, targetModel.Model.Id, CombatActionExecutor.CombatActionKind.Ranged, rangedOption.Spell)
                 : new AiDecision(moveToPosition, targetModel.Model.Id, null, null, IsRun: true);
         }
@@ -232,8 +244,11 @@ public static class AiTacticalPlanner
         var fallbackDirection = fallbackTargetPos - attackerPos;
         var fallbackFullDistanceMm = fallbackDirection.Length();
         var fallbackDesiredCenterDistanceMm = (float)Units.ToMm(rangedOption.RangeInches) + attackerRadiusMm + fallbackTargetRadiusMm;
-        var fallbackTravelMm = Math.Min(moveRangeMm, Math.Max(0f, fallbackFullDistanceMm - fallbackDesiredCenterDistanceMm));
         var fallbackDirectionNormalized = fallbackDirection.Normalized();
+        var fallbackNaturalTravelMm = Math.Max(0f, fallbackFullDistanceMm - fallbackDesiredCenterDistanceMm);
+        var fallbackNaturalDestination = attackerPos + fallbackDirectionNormalized * fallbackNaturalTravelMm;
+        var effectiveFallbackMoveRangeMm = TerrainEffects.GetEffectiveMovementBudgetMm(attackerPos, fallbackNaturalDestination, moveRangeMm, attackerRadiusMm, terrainList);
+        var fallbackTravelMm = Math.Min(effectiveFallbackMoveRangeMm, fallbackNaturalTravelMm);
         var fallbackObstructions = BuildObstructions(livingOthers, fallbackTarget.Model.Id);
         var fallbackDestination = PickLeastThreatenedDestination(
             attackerPos, attackerRadiusMm, fallbackDirectionNormalized, fallbackTravelMm, livingEnemies, fallbackTarget.Model.Id,
@@ -305,8 +320,10 @@ public static class AiTacticalPlanner
         var threatPos = new Vector2((float)threat.Model.X, (float)threat.Model.Y);
         var fleeDirectionNormalized = (attackerPos - threatPos).Normalized();
         var fleeObstructions = BuildObstructions(livingOthers, Guid.Empty);
+        var fleeDesiredDestination = attackerPos + fleeDirectionNormalized * moveRangeMm;
+        var effectiveMoveRangeMm = TerrainEffects.GetEffectiveMovementBudgetMm(attackerPos, fleeDesiredDestination, moveRangeMm, attackerRadiusMm, terrainList);
         var fleeDestination = PickLeastThreatenedDestination(
-            attackerPos, attackerRadiusMm, fleeDirectionNormalized, moveRangeMm, livingEnemies, Guid.Empty, fleeObstructions);
+            attackerPos, attackerRadiusMm, fleeDirectionNormalized, effectiveMoveRangeMm, livingEnemies, Guid.Empty, fleeObstructions);
         var moveToPosition = (fleeDestination - attackerPos).Length() > 0.01f ? fleeDestination : (Vector2?)null;
 
         var rangedTarget = FindBestDamageCapableTarget(livingEnemies, rangedOption);
