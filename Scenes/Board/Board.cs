@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Godot;
 using WarmachineClient.Autoload;
 using WarmachineClient.Api.Dto;
+using WarmachineClient.Rules;
 
 namespace WarmachineClient.Scenes.Board;
 
@@ -48,6 +49,7 @@ public partial class Board : Node2D
     private List<ModelInstance> _modelInstances = new();
     private readonly Dictionary<Guid, string> _modelDesignations = new();
     private List<TerrainFeature> _terrain = new();
+    private List<DeploymentZone> _zones = new();
     private ModelInstanceView? _selectedModelView;
     private Guid? _movementAllowanceModelId;
     private float _movementAllowanceMaxMm;
@@ -57,6 +59,7 @@ public partial class Board : Node2D
     public IReadOnlyList<GameParticipant> Participants => _participants;
     public IReadOnlyList<ModelInstance> ModelInstances => _modelInstances;
     public IReadOnlyList<TerrainFeature> Terrain => _terrain;
+    public IReadOnlyList<DeploymentZone> DeploymentZones => _zones;
 
     public override void _Ready()
     {
@@ -75,6 +78,7 @@ public partial class Board : Node2D
         var terrain = await _apiSettings.Client.GetAsync<List<TerrainFeature>>($"/api/maps/{mapId}/terrain");
         var zones = await _apiSettings.Client.GetAsync<List<DeploymentZone>>($"/api/maps/{mapId}/deployment-zones");
         _terrain = terrain;
+        _zones = zones;
         ApplyFeatures(terrain, zones);
     }
 
@@ -132,6 +136,9 @@ public partial class Board : Node2D
         var spawnIndex = 0;
         foreach (var participant in _participants)
         {
+            var zone = DeploymentRules.GetZoneForParticipant(participant, _zones);
+            var zoneSpawnIndex = 0;
+
             var entries = _entriesById.Values.Where(e => e.ArmyId == participant.ArmyId);
             foreach (var entry in entries)
             {
@@ -148,25 +155,51 @@ public partial class Board : Node2D
                         .Select(column => new DamageColumnState { Name = column.Name, BoxesFilled = 0 })
                         .ToList();
 
+                    double x, y;
+                    if (zone is not null)
+                    {
+                        var radiusMm = (float)Units.BaseRadiusMm(unit.BaseSize);
+                        (x, y) = GetZoneGridPosition(zone, zoneSpawnIndex, radiusMm);
+                        zoneSpawnIndex++;
+                    }
+                    else
+                    {
+                        x = 100 + spawnIndex % 6 * 150;
+                        y = 100 + spawnIndex / 6 * 150;
+                        spawnIndex++;
+                    }
+
                     await _apiSettings.Client.PostAsync<ModelInstance>(
                         $"/api/sessions/{_session.Id}/models", new
                         {
                             armyEntryId = entry.Id,
-                            x = 100 + spawnIndex % 6 * 150,
-                            y = 100 + spawnIndex / 6 * 150,
+                            x,
+                            y,
                             facing = 0,
                             damageTaken = 0,
                             isDestroyed = false,
                             statusEffects = new List<StatusEffect>(),
                             damageGrid
                         });
-
-                    spawnIndex++;
                 }
             }
         }
 
         await RefreshModels();
+    }
+
+    private static (double X, double Y) GetZoneGridPosition(DeploymentZone zone, int index, float radiusMm)
+    {
+        var cellSize = Math.Max(radiusMm * 2 + 10f, 20f);
+        var columns = Math.Max(1, (int)(zone.Width / cellSize));
+        var col = index % columns;
+        var row = index / columns;
+
+        var maxX = Math.Max(zone.Width - cellSize / 2, cellSize / 2);
+        var maxY = Math.Max(zone.Height - cellSize / 2, cellSize / 2);
+        var x = zone.X + Math.Min(col * cellSize + cellSize / 2, maxX);
+        var y = zone.Y + Math.Min(row * cellSize + cellSize / 2, maxY);
+        return (x, y);
     }
 
     public async Task ResetModels()

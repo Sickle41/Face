@@ -12,6 +12,7 @@ namespace WarmachineClient.Scenes.Board;
 public partial class RoundControlsPanel : CanvasLayer
 {
     private Label _statusRoundLabel = null!;
+    private Button _beginGameButton = null!;
     private Button _advanceRoundButton = null!;
     private OptionButton _activeParticipantOption = null!;
     private Control _aiTurnSection = null!;
@@ -29,6 +30,7 @@ public partial class RoundControlsPanel : CanvasLayer
     public override void _Ready()
     {
         _statusRoundLabel = GetNode<Label>("Panel/VBoxContainer/StatusRoundLabel");
+        _beginGameButton = GetNode<Button>("Panel/VBoxContainer/BeginGameButton");
         _advanceRoundButton = GetNode<Button>("Panel/VBoxContainer/AdvanceRoundButton");
         _activeParticipantOption = GetNode<OptionButton>(
             "Panel/VBoxContainer/ActiveParticipantRow/ActiveParticipantOption");
@@ -43,6 +45,7 @@ public partial class RoundControlsPanel : CanvasLayer
         _board = GetParent<Board>();
         _aiTurnController = new AiTurnController(_board, _apiSettings.Client);
 
+        _beginGameButton.Pressed += () => _ = BeginGame();
         _advanceRoundButton.Pressed += () => _ = AdvanceRound();
         _activeParticipantOption.ItemSelected += index => _ = SetActiveParticipant((int)index);
         _nextAiActionButton.Pressed += () => _ = RunNextAiAction();
@@ -60,6 +63,11 @@ public partial class RoundControlsPanel : CanvasLayer
         }
 
         _statusRoundLabel.Text = $"Status: {session.Status}  Round: {session.CurrentRound}";
+
+        var inSetup = session.Status == Dto.SessionStatus.Setup;
+        _beginGameButton.Visible = inSetup;
+        _advanceRoundButton.Visible = !inSetup;
+        _activeParticipantOption.Visible = !inSetup;
 
         _activeParticipantOption.Clear();
         _participantOptionsOrder.Clear();
@@ -89,7 +97,7 @@ public partial class RoundControlsPanel : CanvasLayer
 
         foreach (var participant in _board.Participants)
         {
-            var row = new HBoxContainer();
+            var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
             row.AddChild(new Label
             {
                 Text = $"{_board.GetArmyName(participant.ArmyId)}: {participant.VictoryPoints} VP",
@@ -102,6 +110,33 @@ public partial class RoundControlsPanel : CanvasLayer
             row.AddChild(scoreButton);
 
             _participantsVpList.AddChild(row);
+        }
+    }
+
+    private async Task BeginGame()
+    {
+        var session = _board.Session;
+        if (session is null)
+        {
+            return;
+        }
+
+        _statusLabel.Text = "Beginning game...";
+        _beginGameButton.Disabled = true;
+
+        try
+        {
+            await _apiSettings.Client.PostAsync($"/api/sessions/{session.Id}/start");
+            await _board.RefreshSession();
+            _statusLabel.Text = "Game started.";
+        }
+        catch (Exception ex)
+        {
+            _statusLabel.Text = $"Failed: {ex.Message}";
+        }
+        finally
+        {
+            _beginGameButton.Disabled = false;
         }
     }
 
