@@ -19,20 +19,20 @@ public static class AttackResolver
         return Resolve(attackerUnit.MeleeAttack, attackerUnit.MeleeWeaponPow, targetUnit, chargeDamageBonus);
     }
 
-    public static AttackResult ResolveRangedAttack(UnitDefinition attackerUnit, UnitDefinition targetUnit, int toHitBonus = 0)
+    public static AttackResult ResolveRangedAttack(UnitDefinition attackerUnit, UnitDefinition targetUnit, int toHitBonus = 0, int targetDefenseModifier = 0)
     {
-        return Resolve(attackerUnit.RangedAttack + toHitBonus, attackerUnit.RangedWeaponPow, targetUnit);
+        return Resolve(attackerUnit.RangedAttack + toHitBonus, attackerUnit.RangedWeaponPow, targetUnit, targetDefenseModifier: targetDefenseModifier);
     }
 
-    public static AttackResult ResolveSpellAttack(UnitDefinition attackerUnit, Spell spell, UnitDefinition targetUnit)
+    public static AttackResult ResolveSpellAttack(UnitDefinition attackerUnit, Spell spell, UnitDefinition targetUnit, int targetDefenseModifier = 0)
     {
-        return Resolve(attackerUnit.ArcaneAttack, spell.Pow, targetUnit);
+        return Resolve(attackerUnit.ArcaneAttack, spell.Pow, targetUnit, targetDefenseModifier: targetDefenseModifier);
     }
 
-    private static AttackResult Resolve(int toHitStat, int pow, UnitDefinition targetUnit, bool chargeDamageBonus = false)
+    private static AttackResult Resolve(int toHitStat, int pow, UnitDefinition targetUnit, bool chargeDamageBonus = false, int targetDefenseModifier = 0)
     {
         var toHitRoll = DiceRoller.Roll2d6();
-        var hit = toHitRoll.Total + toHitStat >= targetUnit.Defense;
+        var hit = toHitRoll.Total + toHitStat >= targetUnit.Defense + targetDefenseModifier;
 
         if (!hit)
         {
