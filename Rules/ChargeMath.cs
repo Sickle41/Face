@@ -31,6 +31,19 @@ public static class ChargeMath
         var travelMm = Math.Max(0f, centerDistanceMm - desiredCenterDistanceMm);
         var destination = attackerPos + (targetPos - attackerPos).Normalized() * travelMm;
 
+        if (TerrainEffects.CrossesRoughTerrain(attackerPos, destination, attackerRadiusMm, terrain))
+        {
+            travelMm = TerrainEffects.ReduceByRoughTerrainPenalty(travelMm);
+            destination = attackerPos + (targetPos - attackerPos).Normalized() * travelMm;
+
+            var reachedCenterDistanceMm = (targetPos - destination).Length();
+            var reachedEdgeDistanceInches = Units.ToInches(Math.Max(0f, reachedCenterDistanceMm - attackerRadiusMm - targetRadiusMm));
+            if (reachedEdgeDistanceInches > meleeWeaponRangeInches + RangeCheck.ToleranceInches)
+            {
+                return new ChargeEvaluation(false, "Rough terrain slows the charge too much to reach melee range.", attackerPos, false);
+            }
+        }
+
         if (!MovementValidator.IsMoveClear(attackerPos, destination, attackerRadiusMm, obstructions))
         {
             return new ChargeEvaluation(false, "Path to target is blocked.", attackerPos, false);
