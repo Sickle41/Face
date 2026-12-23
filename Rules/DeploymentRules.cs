@@ -8,13 +8,15 @@ namespace WarmachineClient.Rules;
 /// <summary>
 /// Matches a session's deployment zones to its participants and checks whether a model's base lies fully
 /// inside one. A zone is matched to a participant by <see cref="DeploymentZone.PlayerSlot"/> ==
-/// <see cref="GameParticipant.TurnOrder"/> - zones are map-level and reusable across sessions, so there's
-/// no direct foreign-key link to a specific participant.
+/// <see cref="GameParticipant.PlayerNumber"/> - zones are map-level and reusable across sessions, so
+/// there's no direct foreign-key link to a specific participant. Deliberately matched on PlayerNumber
+/// rather than TurnOrder - TurnOrder is initiative/activation order and can be unrelated to which side's
+/// deployment zone a participant uses (e.g. a campaign force arriving on an arbitrary round).
 /// </summary>
 public static class DeploymentRules
 {
     public static DeploymentZone? GetZoneForParticipant(GameParticipant participant, IEnumerable<DeploymentZone> zones) =>
-        zones.FirstOrDefault(zone => zone.PlayerSlot == participant.TurnOrder);
+        zones.FirstOrDefault(zone => zone.PlayerSlot == participant.PlayerNumber);
 
     /// <summary>
     /// True if a circle (a model's base) lies entirely within the zone's rectangle. <see cref="DeploymentZone.X"/>/
