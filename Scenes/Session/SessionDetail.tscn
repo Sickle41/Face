@@ -93,6 +93,21 @@ layout_mode = 2
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="PlayerNumberLabel" type="Label" parent="VBoxContainer/DetailSection/AddParticipantRow"]
+layout_mode = 2
+text = "Player:"
+
+[node name="PlayerNumberInput" type="SpinBox" parent="VBoxContainer/DetailSection/AddParticipantRow"]
+layout_mode = 2
+min_value = 1.0
+max_value = 10.0
+step = 1.0
+value = 1.0
+
+[node name="TurnOrderLabel" type="Label" parent="VBoxContainer/DetailSection/AddParticipantRow"]
+layout_mode = 2
+text = "Turn:"
+
 [node name="TurnOrderInput" type="SpinBox" parent="VBoxContainer/DetailSection/AddParticipantRow"]
 layout_mode = 2
 min_value = 1.0

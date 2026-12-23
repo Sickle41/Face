@@ -24,6 +24,7 @@ public partial class SessionDetail : Control
     private Button _resetActivationsButton = null!;
     private ItemList _participantsList = null!;
     private OptionButton _armyOption = null!;
+    private SpinBox _playerNumberInput = null!;
     private SpinBox _turnOrderInput = null!;
     private CheckBox _aiControlledCheck = null!;
     private Button _addParticipantButton = null!;
@@ -60,6 +61,7 @@ public partial class SessionDetail : Control
         _resetActivationsButton = GetNode<Button>("VBoxContainer/DetailSection/ResetActivationsButton");
         _participantsList = GetNode<ItemList>("VBoxContainer/DetailSection/ParticipantsList");
         _armyOption = GetNode<OptionButton>("VBoxContainer/DetailSection/AddParticipantRow/ArmyOption");
+        _playerNumberInput = GetNode<SpinBox>("VBoxContainer/DetailSection/AddParticipantRow/PlayerNumberInput");
         _turnOrderInput = GetNode<SpinBox>("VBoxContainer/DetailSection/AddParticipantRow/TurnOrderInput");
         _aiControlledCheck = GetNode<CheckBox>("VBoxContainer/DetailSection/AddParticipantRow/AiControlledCheck");
         _addParticipantButton = GetNode<Button>("VBoxContainer/DetailSection/AddParticipantRow/AddParticipantButton");
@@ -185,7 +187,7 @@ public partial class SessionDetail : Control
                 var armyName = _armyNames.TryGetValue(participant.ArmyId, out var name) ? name : "Unknown";
                 var aiSuffix = participant.IsAiControlled ? " (AI)" : "";
                 _participantsList.AddItem(
-                    $"{armyName} - turn {participant.TurnOrder} - {participant.VictoryPoints} VP{aiSuffix}");
+                    $"{armyName} - Player {participant.PlayerNumber} - {participant.VictoryPoints} VP{aiSuffix}");
             }
 
             _participantsStatusLabel.Text = _participants.Count == 0 ? "No participants yet." : string.Empty;
@@ -272,6 +274,7 @@ public partial class SessionDetail : Control
         }
 
         var armyId = _armies[_armyOption.Selected].Id;
+        var playerNumber = (int)_playerNumberInput.Value;
         var turnOrder = (int)_turnOrderInput.Value;
         var isAiControlled = _aiControlledCheck.ButtonPressed;
 
@@ -282,6 +285,7 @@ public partial class SessionDetail : Control
                 $"/api/sessions/{_session.Id}/participants", new
                 {
                     armyId,
+                    playerNumber,
                     turnOrder,
                     isAiControlled
                 });
