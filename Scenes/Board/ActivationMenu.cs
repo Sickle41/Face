@@ -221,6 +221,27 @@ public partial class ActivationMenu : CanvasLayer
 
     private void RenderForSelection()
     {
+        if (_board.Session?.Status == Dto.SessionStatus.Setup)
+        {
+            _movementSection.Visible = false;
+            _advanceRunSection.Visible = false;
+            _chargeTargetSection.Visible = false;
+            _actionsSection.Visible = false;
+            _awaitingTargetSection.Visible = false;
+            _confirmTargetSection.Visible = false;
+            _alreadyActivatedLabel.Visible = false;
+            _rollColumnButton.Visible = false;
+            _resultLabel.Text = string.Empty;
+
+            _panelRoot.Visible = _board.SelectedModelInstanceId.HasValue;
+            if (_panelRoot.Visible)
+            {
+                _statusLabel.Text = "Deployment phase - drag your models into their zone, then press Begin Game.";
+            }
+
+            return;
+        }
+
         if (_pendingConfirmTargetId.HasValue)
         {
             return;

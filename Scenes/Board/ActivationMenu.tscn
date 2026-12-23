@@ -6,12 +6,14 @@
 script = ExtResource("1")
 
 [node name="Panel" type="Panel" parent="."]
+mouse_filter = 1
 offset_left = 450.0
 offset_top = 16.0
 offset_right = 790.0
 offset_bottom = 280.0
 
 [node name="VBoxContainer" type="VBoxContainer" parent="Panel"]
+mouse_filter = 2
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -34,6 +36,7 @@ autowrap_mode = 3
 text = "Already activated this round."
 
 [node name="MovementSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="ForfeitButton" type="Button" parent="Panel/VBoxContainer/MovementSection"]
@@ -57,6 +60,7 @@ layout_mode = 2
 text = "Charge"
 
 [node name="AdvanceRunSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="AdvanceRunLabel" type="Label" parent="Panel/VBoxContainer/AdvanceRunSection"]
@@ -73,6 +77,7 @@ layout_mode = 2
 text = "Cancel"
 
 [node name="ChargeTargetSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="ChargeTargetLabel" type="Label" parent="Panel/VBoxContainer/ChargeTargetSection"]
@@ -85,6 +90,7 @@ layout_mode = 2
 text = "Cancel"
 
 [node name="ActionsSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="MeleeButton" type="Button" parent="Panel/VBoxContainer/ActionsSection"]
@@ -96,6 +102,7 @@ layout_mode = 2
 text = "Ranged Attack"
 
 [node name="SpellRow" type="HBoxContainer" parent="Panel/VBoxContainer/ActionsSection"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="SpellLabel" type="Label" parent="Panel/VBoxContainer/ActionsSection/SpellRow"]
@@ -120,6 +127,7 @@ layout_mode = 2
 text = "End Activation"
 
 [node name="AwaitingTargetSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="AwaitingTargetLabel" type="Label" parent="Panel/VBoxContainer/AwaitingTargetSection"]
@@ -132,6 +140,7 @@ layout_mode = 2
 text = "Cancel"
 
 [node name="ConfirmTargetSection" type="VBoxContainer" parent="Panel/VBoxContainer"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="ConfirmTargetLabel" type="Label" parent="Panel/VBoxContainer/ConfirmTargetSection"]
@@ -140,6 +149,7 @@ autowrap_mode = 3
 text = ""
 
 [node name="ConfirmButtonRow" type="HBoxContainer" parent="Panel/VBoxContainer/ConfirmTargetSection"]
+mouse_filter = 2
 layout_mode = 2
 
 [node name="ConfirmAttackButton" type="Button" parent="Panel/VBoxContainer/ConfirmTargetSection/ConfirmButtonRow"]

@@ -25,6 +25,8 @@ public partial class ModelInstanceView : Node2D
     private bool _dragIsBlocked;
     private Vector2 _dragStartWorldPos;
     private float _dragMaxDistanceMm;
+    private bool _deploymentMode;
+    private DeploymentZone? _dragZone;
 
     public Guid ModelId => _model?.Id ?? Guid.Empty;
 
@@ -91,9 +93,23 @@ public partial class ModelInstanceView : Node2D
         {
             EmitSignal(SignalName.Selected, this);
 
-            if (_board is not null && _model is not null && _board.TryGetMovementAllowance(_model.Id, out var maxMm))
+            if (_board is null || _model is null)
+            {
+                return;
+            }
+
+            if (_board.Session?.Status == SessionStatus.Setup)
             {
                 _dragging = true;
+                _deploymentMode = true;
+                _dragStartWorldPos = new Vector2((float)_model.X, (float)_model.Y);
+                var participant = _board.GetParticipantForModel(_model.Id);
+                _dragZone = participant is null ? null : DeploymentRules.GetZoneForParticipant(participant, _board.DeploymentZones);
+            }
+            else if (_board.TryGetMovementAllowance(_model.Id, out var maxMm))
+            {
+                _dragging = true;
+                _deploymentMode = false;
                 _dragStartWorldPos = new Vector2((float)_model.X, (float)_model.Y);
                 _dragMaxDistanceMm = maxMm;
             }
@@ -111,18 +127,27 @@ public partial class ModelInstanceView : Node2D
         {
             case InputEventMouseMotion:
                 var candidateWorld = GetGlobalMousePosition() / Board.PixelsPerUnit;
-                var effectiveBudgetMm = _board is null
-                    ? _dragMaxDistanceMm
-                    : TerrainEffects.GetEffectiveMovementBudgetMm(_dragStartWorldPos, candidateWorld, _dragMaxDistanceMm, _radius, _board.Terrain);
-                var offset = candidateWorld - _dragStartWorldPos;
-                if (offset.Length() > effectiveBudgetMm)
+
+                if (!_deploymentMode)
                 {
-                    candidateWorld = _dragStartWorldPos + offset.Normalized() * effectiveBudgetMm;
+                    var effectiveBudgetMm = _board is null
+                        ? _dragMaxDistanceMm
+                        : TerrainEffects.GetEffectiveMovementBudgetMm(_dragStartWorldPos, candidateWorld, _dragMaxDistanceMm, _radius, _board.Terrain);
+                    var offset = candidateWorld - _dragStartWorldPos;
+                    if (offset.Length() > effectiveBudgetMm)
+                    {
+                        candidateWorld = _dragStartWorldPos + offset.Normalized() * effectiveBudgetMm;
+                    }
                 }
 
                 GlobalPosition = candidateWorld * Board.PixelsPerUnit;
                 _dragIsBlocked = !MovementValidator.IsMoveClear(
                     _dragStartWorldPos, candidateWorld, _radius, GetObstructions());
+                if (_deploymentMode && _dragZone is not null && !DeploymentRules.IsFullyInsideZone(candidateWorld, _radius, _dragZone))
+                {
+                    _dragIsBlocked = true;
+                }
+
                 QueueRedraw();
                 break;
             case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false }:
@@ -157,13 +182,25 @@ public partial class ModelInstanceView : Node2D
         }
 
         var worldPos = GlobalPosition / Board.PixelsPerUnit;
-        var effectiveBudgetMm = _board is null
-            ? _dragMaxDistanceMm
-            : TerrainEffects.GetEffectiveMovementBudgetMm(_dragStartWorldPos, worldPos, _dragMaxDistanceMm, _radius, _board.Terrain);
 
-        if ((worldPos - _dragStartWorldPos).Length() > effectiveBudgetMm)
+        if (!_deploymentMode)
         {
-            GD.Print($"Rejected move for {_model.Id}: exceeds movement allowance.");
+            var effectiveBudgetMm = _board is null
+                ? _dragMaxDistanceMm
+                : TerrainEffects.GetEffectiveMovementBudgetMm(_dragStartWorldPos, worldPos, _dragMaxDistanceMm, _radius, _board.Terrain);
+
+            if ((worldPos - _dragStartWorldPos).Length() > effectiveBudgetMm)
+            {
+                GD.Print($"Rejected move for {_model.Id}: exceeds movement allowance.");
+                Position = new Vector2((float)_model.X, (float)_model.Y) * Board.PixelsPerUnit;
+                QueueRedraw();
+                return;
+            }
+        }
+
+        if (_deploymentMode && _dragZone is not null && !DeploymentRules.IsFullyInsideZone(worldPos, _radius, _dragZone))
+        {
+            GD.Print($"Rejected move for {_model.Id}: outside its deployment zone.");
             Position = new Vector2((float)_model.X, (float)_model.Y) * Board.PixelsPerUnit;
             QueueRedraw();
             return;

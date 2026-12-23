@@ -133,7 +133,7 @@ public partial class ModelInfoPanel : CanvasLayer
                 ? _model.DamageGrid[columnIndex]
                 : new Dto.DamageColumnState { Name = template.Name, BoxesFilled = 0 };
 
-            var row = new HBoxContainer();
+            var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
             row.AddChild(new Label { Text = template.Name, CustomMinimumSize = new Vector2(80, 0) });
 
             for (var boxIndex = 0; boxIndex < template.TotalBoxes; boxIndex++)
