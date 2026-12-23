@@ -34,6 +34,10 @@ text = "< Main Menu"
 layout_mode = 2
 text = "New Session"
 
+[node name="DeleteSessionButton" type="Button" parent="VBoxContainer/TopRow"]
+layout_mode = 2
+text = "Delete Session"
+
 [node name="List" type="ItemList" parent="VBoxContainer"]
 layout_mode = 2
 size_flags_vertical = 3
@@ -41,3 +45,8 @@ size_flags_vertical = 3
 [node name="StatusLabel" type="Label" parent="VBoxContainer"]
 layout_mode = 2
 text = ""
+
+[node name="DeleteConfirmDialog" type="ConfirmationDialog" parent="."]
+title = "Delete Session"
+initial_position = 1
+dialog_text = "Delete this session? This cannot be undone."
