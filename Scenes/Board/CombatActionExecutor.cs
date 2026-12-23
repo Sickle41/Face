@@ -104,11 +104,16 @@ public static class CombatActionExecutor
                 null, string.Empty, false, null, null, 0, false, false);
         }
 
+        var targetRadiusMm = (float)Units.BaseRadiusMm(targetUnit.BaseSize);
+        var concealmentBonus = kind != CombatActionKind.Melee && TerrainEffects.IsFullyInsideForest(toWorld, targetRadiusMm, board.Terrain)
+            ? 2
+            : 0;
+
         var result = kind switch
         {
             CombatActionKind.Melee => AttackResolver.ResolveMeleeAttack(attackerUnit, targetUnit, chargeDamageBonus),
-            CombatActionKind.Ranged => AttackResolver.ResolveRangedAttack(attackerUnit, targetUnit, toHitBonus),
-            CombatActionKind.Spell => AttackResolver.ResolveSpellAttack(attackerUnit, spell!, targetUnit),
+            CombatActionKind.Ranged => AttackResolver.ResolveRangedAttack(attackerUnit, targetUnit, toHitBonus, concealmentBonus),
+            CombatActionKind.Spell => AttackResolver.ResolveSpellAttack(attackerUnit, spell!, targetUnit, concealmentBonus),
             _ => throw new InvalidOperationException()
         };
 
@@ -128,13 +133,16 @@ public static class CombatActionExecutor
             _ => 0
         };
 
+        var concealmentSuffix = concealmentBonus > 0 ? $"+{concealmentBonus} (concealment)" : "";
+        var effectiveDefense = targetUnit.Defense + concealmentBonus;
+
         if (!result.Hit)
         {
             var missSummary =
                 $"To-hit: {result.ToHitRoll.Die1}+{result.ToHitRoll.Die2}={result.ToHitRoll.Total} " +
-                $"+ {toHitStat} vs DEF {targetUnit.Defense} -> Miss";
+                $"+ {toHitStat} vs DEF {effectiveDefense}{concealmentSuffix} -> Miss";
 
-            await LogAttackAsync(client, board, attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType, logPrefix);
+            await LogAttackAsync(client, board, attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType, logPrefix, targetDefenseModifier: concealmentBonus);
             await MarkActivatedAsync(client, attackerId);
             await board.RefreshModels();
 
@@ -143,13 +151,13 @@ public static class CombatActionExecutor
 
         var bonusDieSuffix = result.BonusDamageDie > 0 ? $" +{result.BonusDamageDie} (charge bonus die)" : "";
         var hitSummary =
-            $"To-hit: {result.ToHitRoll.Total} vs DEF {targetUnit.Defense} -> Hit. " +
+            $"To-hit: {result.ToHitRoll.Total} vs DEF {effectiveDefense}{concealmentSuffix} -> Hit. " +
             $"Damage: {result.DamageRoll!.Die1}+{result.DamageRoll.Die2}={result.DamageRoll.Total}{bonusDieSuffix} " +
             $"- ARM {targetUnit.Armor} = {result.DamageDealt}";
 
         if (targetUnit.DamageColumns.Count > 0)
         {
-            await LogAttackAsync(client, board, attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType, logPrefix);
+            await LogAttackAsync(client, board, attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType, logPrefix, targetDefenseModifier: concealmentBonus);
             await MarkActivatedAsync(client, attackerId);
             await board.RefreshModels();
 
@@ -163,7 +171,7 @@ public static class CombatActionExecutor
         var remainingWounds = Math.Max(0, targetUnit.DamageCapacity - newDamage);
         var woundsSuffix = $" {remainingWounds}/{targetUnit.DamageCapacity} wounds remaining.";
 
-        await LogAttackAsync(client, board, attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType, logPrefix, woundsSuffix);
+        await LogAttackAsync(client, board, attackerId, targetId, targetUnit, toHitStat, pow, result, verb, eventType, logPrefix, woundsSuffix, concealmentBonus);
         await MarkActivatedAsync(client, attackerId);
         await ApplyFlatDamageAsync(client, board, targetModel, newDamage, destroyed, result.InflictsKnockdown, logPrefix);
 
@@ -360,16 +368,19 @@ public static class CombatActionExecutor
         string verb,
         Dto.CombatLogEventType eventType,
         string logPrefix,
-        string? hitSuffix = null)
+        string? hitSuffix = null,
+        int targetDefenseModifier = 0)
     {
         if (board.Session is null)
         {
             return;
         }
 
+        var effectiveDefense = targetUnit.Defense + targetDefenseModifier;
+        var defenseText = targetDefenseModifier > 0 ? $"{effectiveDefense} (+{targetDefenseModifier} concealment)" : $"{effectiveDefense}";
         var toHitTotal = result.ToHitRoll.Total + toHitStat;
         var toHitText = $"rolled {result.ToHitRoll.Die1}+{result.ToHitRoll.Die2}={result.ToHitRoll.Total} " +
-                         $"+{toHitStat} = {toHitTotal} vs DEF {targetUnit.Defense}";
+                         $"+{toHitStat} = {toHitTotal} vs DEF {defenseText}";
 
         string description;
         if (!result.Hit)
